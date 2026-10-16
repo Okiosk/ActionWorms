@@ -59,6 +59,9 @@ window.addEventListener('DOMContentLoaded', () => {
   });
 
   game.onLobbyUpdate = () => menu.refreshLobby();
+  hud.onMenu = () => {
+    if (game.phase === 'playing' && menu.currentScreen === 'hidden' && !shop.isVisible()) menu.showPause();
+  };
 
   game.onMatchStart = () => {
     menu.hide();

@@ -104,6 +104,8 @@ Pour le ressenti (« juice ») :
 - **Effets d'écran** : bords rouges quand tu es touché, pulsation rouge quand ta vie est basse, éclair lumineux pour les grosses explosions.
 - **Annonces** : « Éliminé ! », puis « Double élimination ! », « Triple ! »… quand tu enchaînes les éliminations.
 
+L'interface (menus, salon, grimoire, HUD) est habillée en **bois fantasy pixel art** : panneaux suspendus à des chaînes, boutons, plaques sombres, barre de vie en forme de dragon, barre de recharge, bougies, orbes de feu et de glace pour les équipes, coins de sélection animés. Tout est découpé dans le pack « UI Bundle Free » et agrandi par paliers entiers pour garder des pixels nets. Le texte utilise la police pixel Pixelify Sans, fournie avec le jeu.
+
 Les auteurs et licences des images sont listés dans [CREDITS.md](CREDITS.md).
 
 ## Sorts
@@ -165,4 +167,5 @@ Ouvre l'URL locale dans plusieurs onglets pour tester le multijoueur. Le déploi
 - `src/net/` — connexion PeerJS et format des messages
 - `src/ui/` — menus et salon, HUD, grimoire
 - `src/weapons/WeaponRegistry.ts` — réglages des sorts
-- `src/assets/` — images (voir [CREDITS.md](CREDITS.md))
+- `src/assets/` — images et police (voir [CREDITS.md](CREDITS.md)) ; `src/assets/ui/` = pièces de l'interface
+- `tools/extract-ui.py` — redécoupe les pièces d'interface à partir des planches du pack

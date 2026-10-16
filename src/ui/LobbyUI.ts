@@ -16,8 +16,8 @@ const MAPS: Record<MapType, { name: string; icon: string; desc: string }> = {
 };
 
 const MODES: { id: GameMode; name: string; desc: string }[] = [
-  { id: 'ffa', name: '⚔️ Mêlée', desc: 'Chacun pour soi' },
-  { id: 'teams', name: '🛡️ Équipes', desc: 'Rouge contre Bleu' },
+  { id: 'ffa', name: '<span class="sword"></span>Mêlée', desc: 'Chacun pour soi' },
+  { id: 'teams', name: '<span class="orb fire"></span>Équipes', desc: 'Rouge contre Bleu' },
   { id: 'koth', name: '👑 Colline', desc: 'Tenir la zone' }
 ];
 
@@ -106,9 +106,13 @@ export class LobbyUI {
 
   public showMainMenu(error?: string) {
     this.show(`
-      <div class="card">
+      <div class="card hanging">
         <div>
-          <div class="title">ARCANE WORMS</div>
+          <div class="title-row">
+            <span class="candle red"></span>
+            <div class="title">ARCANE WORMS</div>
+            <span class="candle blue"></span>
+          </div>
           <p class="tagline">Duel de petits sorciers · jusqu'à 8 joueurs</p>
         </div>
 
@@ -117,7 +121,7 @@ export class LobbyUI {
           <input type="text" id="name" maxlength="16" value="${esc(this.playerName)}" placeholder="Ex : Merlin" />
         </label>
 
-        <button class="btn btn-primary btn-big" id="host">Créer une partie</button>
+        <button class="btn btn-primary btn-big" id="host"><span class="ico ico-play"></span>Créer une partie</button>
 
         <div class="divider">ou rejoindre un ami</div>
 
@@ -184,7 +188,7 @@ export class LobbyUI {
 
   private showStatus(html: string) {
     this.show(`
-      <div class="card">
+      <div class="card hanging">
         <div class="status"><div class="spinner"></div><span>${html}</span></div>
         <button class="btn btn-ghost" id="cancel">Annuler</button>
       </div>
@@ -206,11 +210,11 @@ export class LobbyUI {
     this.show(`
       <div class="card wide">
         <div class="lobby-head">
-          <h2>Salon</h2>
+          <h2><span class="candle"></span>Salon</h2>
           <div class="room-code">
             <span class="hint">Code</span>
             <code>${esc(this.roomCode)}</code>
-            <button class="btn btn-sm" id="copy">Copier le lien</button>
+            <button class="btn btn-sm btn-primary" id="copy">Copier le lien</button>
           </div>
         </div>
 
@@ -228,7 +232,7 @@ export class LobbyUI {
               </div>
               <label class="field">
                 <span id="goal-label">Objectif</span>
-                <select id="fragLimit" ${dis}></select>
+                <div class="select-wrap"><select id="fragLimit" ${dis}></select></div>
               </label>
             </div>
           </div>
@@ -241,7 +245,7 @@ export class LobbyUI {
               </div>
               <div class="preview">
                 <canvas id="preview" width="400" height="250"></canvas>
-                ${isHost ? '<button class="btn btn-sm" id="reroll" title="Générer une autre carte">🎲 Autre carte</button>' : ''}
+                ${isHost ? '<button class="btn btn-sm" id="reroll" title="Générer une autre carte"><span class="ico ico-help"></span>Autre carte</button>' : ''}
               </div>
               <div class="hint" id="map-desc"></div>
             </div>
@@ -252,14 +256,14 @@ export class LobbyUI {
           <div class="mut-head">
             <div class="label">Mutateurs <span class="mut-count" id="mut-count"></span></div>
             <div class="mut-rules">
-              <span>❤️ PV</span>
+              <span>PV</span>
               <div class="mini-seg" id="hp">${HEALTH_OPTIONS.map(([v, l]) => `<button data-hp="${v}" ${dis}>${l}</button>`).join('')}</div>
-              <span>⚔️ Dégâts</span>
+              <span><span class="sword"></span> Dégâts</span>
               <div class="mini-seg" id="dmg">${DAMAGE_OPTIONS.map(([v, l]) => `<button data-dmg="${v}" ${dis}>${l}</button>`).join('')}</div>
             </div>
             ${isHost ? `<div class="mut-actions">
-              <button class="btn btn-sm" id="mut-random" title="Active 3 mutateurs au hasard">🎲 Surprise</button>
-              <button class="btn btn-sm btn-ghost" id="mut-clear">Tout désactiver</button>
+              <button class="btn btn-sm" id="mut-random" title="Active 3 mutateurs au hasard"><span class="ico ico-help"></span>Surprise</button>
+              <button class="btn btn-sm btn-ghost" id="mut-clear"><span class="ico ico-x"></span>Tout désactiver</button>
             </div>` : ''}
           </div>
           <div class="hint">${isHost ? 'Clique sur une carte pour l\'activer ou la désactiver.' : 'Choisis par l\'hôte.'}</div>
@@ -280,7 +284,7 @@ export class LobbyUI {
         <div class="lobby-foot">
           <button class="btn btn-ghost" id="leave">Quitter le salon</button>
           ${isHost
-            ? '<button class="btn btn-primary btn-big" id="start">Lancer la partie</button>'
+            ? '<button class="btn btn-primary btn-big" id="start"><span class="ico ico-play"></span>Lancer la partie</button>'
             : `<div class="status"><div class="spinner"></div><span>En attente de l'hôte…</span></div>`}
         </div>
       </div>
@@ -350,9 +354,10 @@ export class LobbyUI {
     (this.$('#count') as HTMLElement).textContent = `(${g.players.length}/${CONFIG.MAX_PLAYERS})`;
     (this.$('#players') as HTMLElement).innerHTML = g.players.map(p => {
       const t = g.teamOf(p.id);
+      const orb = `<span class="orb ${t === 0 ? 'fire' : 'ice'}"></span>`;
       const chip = !teams ? '' : isHost
-        ? `<button class="team-chip t${t}" data-team="${esc(p.id)}">${CONFIG.TEAM_NAMES[t]}</button>`
-        : `<span class="team-chip t${t}">${CONFIG.TEAM_NAMES[t]}</span>`;
+        ? `<button class="team-chip t${t}" data-team="${esc(p.id)}">${orb}${CONFIG.TEAM_NAMES[t]}</button>`
+        : `<span class="team-chip t${t}">${orb}${CONFIG.TEAM_NAMES[t]}</span>`;
       return `
         <div class="player ${p.id === g.localId ? 'me' : ''}">
           <span class="dot" style="background:${p.color};color:${p.color}"></span>
@@ -366,10 +371,14 @@ export class LobbyUI {
       g.players.length < 2 ? 'Partage le lien pour inviter des amis.'
         : teams && isHost ? "Clique sur l'équipe d'un joueur pour le changer de camp." : '';
 
-    this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach(b =>
-      b.classList.toggle('active', b.dataset.mode === mods.gameMode));
-    this.el.querySelectorAll<HTMLElement>('[data-map]').forEach(b =>
-      b.classList.toggle('active', b.dataset.map === mods.mapType));
+    this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === mods.gameMode);
+      b.classList.toggle('sel-corners', b.dataset.mode === mods.gameMode);
+    });
+    this.el.querySelectorAll<HTMLElement>('[data-map]').forEach(b => {
+      b.classList.toggle('active', b.dataset.map === mods.mapType);
+      b.classList.toggle('sel-corners', b.dataset.map === mods.mapType);
+    });
 
     // Objective depends on the mode
     const goal = this.$('#fragLimit') as HTMLSelectElement;
@@ -421,24 +430,28 @@ export class LobbyUI {
     const rows = result.standings.map((w, i) => `
       <tr class="${w.id === g.localId ? 'me' : ''}">
         <td>${i + 1}</td>
-        <td><span class="dot" style="display:inline-block;background:${w.color};color:${w.color};margin-right:8px"></span>${esc(w.name)}</td>
+        <td><span class="dot" style="background:${w.color}"></span>${esc(w.name)}</td>
         <td class="num">${koth ? `${Math.floor(w.score / 60)} s` : w.frags}</td>
         <td class="num">${w.deaths}</td>
       </tr>`).join('');
 
     this.show(`
-      <div class="card">
-        <div class="result-title ${result.isLocalWinner ? 'win' : 'lose'}">${result.isLocalWinner ? 'Victoire !' : 'Défaite'}</div>
+      <div class="card hanging">
+        <div class="title-row">
+          <span class="candle ${result.isLocalWinner ? 'green' : 'red'}"></span>
+          <div class="result-title ${result.isLocalWinner ? 'win' : 'lose'}">${result.isLocalWinner ? 'Victoire !' : 'Défaite'}</div>
+          <span class="candle ${result.isLocalWinner ? 'green' : 'red'}"></span>
+        </div>
         <p class="tagline"><b>${esc(result.winnerName)}</b> remporte la partie</p>
-        <table class="standings">
+        <div class="plate standings-wrap"><table class="standings">
           <tr><th>#</th><th>Sorcier</th><th class="num">${koth ? 'Zone' : 'Frags'}</th><th class="num">Morts</th></tr>
           ${rows}
-        </table>
+        </table></div>
         ${isHost ? `
           <div class="stack">
-            <button class="btn btn-primary btn-big" id="rematch">Revanche</button>
+            <button class="btn btn-primary btn-big" id="rematch"><span class="ico ico-play"></span>Revanche</button>
             <div class="row">
-              <button class="btn" id="lobby" style="flex:1">Retour au salon</button>
+              <button class="btn" id="lobby" style="flex:1"><span class="ico ico-home"></span>Retour au salon</button>
               <button class="btn btn-ghost" id="leave" style="flex:1">Quitter</button>
             </div>
           </div>` : `
@@ -457,13 +470,13 @@ export class LobbyUI {
 
   public showPause() {
     this.show(`
-      <div class="card">
+      <div class="card hanging">
         <h2>Pause</h2>
         <p class="tagline">La partie continue pour les autres joueurs.</p>
-        <button class="btn btn-primary btn-big" id="resume">Reprendre</button>
+        <button class="btn btn-primary btn-big" id="resume"><span class="ico ico-play"></span>Reprendre</button>
         <button class="btn" id="gfx">Graphismes : ${this.game.smoothActive ? 'lisses' : 'pixel'}</button>
         <button class="btn" id="shake">Secousses de caméra : ${this.game.cameraFx.shakeEnabled ? 'oui' : 'non'}</button>
-        ${this.game.role === 'host' ? '<button class="btn" id="lobby">Arrêter et revenir au salon</button>' : ''}
+        ${this.game.role === 'host' ? '<button class="btn" id="lobby"><span class="ico ico-home"></span>Arrêter et revenir au salon</button>' : ''}
         <button class="btn btn-ghost" id="leave">Quitter la partie</button>
       </div>
     `, 'pause', true);
@@ -486,10 +499,10 @@ export class LobbyUI {
 
   public showDisconnected() {
     this.show(`
-      <div class="card">
+      <div class="card hanging">
         <h2>Connexion perdue</h2>
         <p class="tagline">L'hôte a quitté la partie ou la connexion a été interrompue.</p>
-        <button class="btn btn-primary" id="menu">Retour au menu</button>
+        <button class="btn btn-primary" id="menu"><span class="ico ico-home"></span>Retour au menu</button>
       </div>
     `, 'disconnected');
     this.on('#menu', 'click', () => {

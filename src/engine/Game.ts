@@ -2013,7 +2013,7 @@ export class Game implements ProjectileWorld {
       ctx.fillRect(x - 10.75, barY - 0.75, 21.5, 3.5);
       ctx.fillStyle = hp > 0.5 ? '#2bd461' : hp > 0.25 ? '#ffaa22' : '#ee2b2b';
       ctx.fillRect(x - 10, barY, 20 * hp, 2);
-      ctx.font = '600 5.5px Inter, system-ui, sans-serif';
+      ctx.font = '600 5.5px "Pixelify Sans", Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 1.6;
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
@@ -2103,7 +2103,7 @@ export class Game implements ProjectileWorld {
       const lx = Math.max(50, Math.min(cw - 50, ex - cos * (size + 14)));
       const ly = Math.max(14, Math.min(ch - 10, ey - sin * (size + 14)));
       ctx.save();
-      ctx.font = '600 12px Inter, system-ui, sans-serif';
+      ctx.font = '600 12px "Pixelify Sans", Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(0,0,0,0.7)';

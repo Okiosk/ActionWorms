@@ -25,3 +25,13 @@ Les images de `src/assets/` sont des versions redimensionnées et regroupées (a
   - https://opengameart.org/content/painterly-spell-icons-part-2
   - https://opengameart.org/content/painterly-spell-icons-part-3
   - https://opengameart.org/content/painterly-spell-icons-part-4
+
+## Interface (cadres, boutons, barres, icônes) — `src/assets/ui/`
+
+- Pack **« UI Bundle Free »** fourni par Victor : planches `freefantasy.png` (panneaux en bois suspendus, barre de vie dragon, orbes, bougies, flèches) et `MediavelFree.png` (panneau clouté, boutons, barre, épée, coins de sélection, petites icônes).
+- **Auteur et licence à compléter** (le .zip ne contenait pas de fichier de licence) : vérifier que la licence autorise l'usage dans le jeu et ajouter ici le nom de l'auteur.
+- Les pièces sont découpées sans retouche de dessin par `tools/extract-ui.py`. Le script efface seulement les pictogrammes des boutons et le texte des plaques pour obtenir des modèles vierges, vide la barre de vie et recolore les petites icônes en crème ou en or.
+
+## Police — `src/assets/fonts/`
+
+- **Pixelify Sans** par The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans), licence **SIL Open Font License 1.1** (voir `PixelifySans-OFL.txt`). Fournie avec le jeu, aucun chargement externe.

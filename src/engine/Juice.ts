@@ -96,7 +96,7 @@ export class FloatingTexts {
       const pop = t < 90 ? 0.6 + (t / 90) * 1.0 : t < 180 ? 1.6 - ((t - 90) / 90) * 0.6 : 1;
       const y = i.y + i.vy * t - Math.min(t, 150) * 0.02;
       ctx.globalAlpha = u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3;
-      ctx.font = `800 ${(i.size * pop).toFixed(2)}px Inter, system-ui, sans-serif`;
+      ctx.font = `700 ${(i.size * pop).toFixed(2)}px 'Pixelify Sans', Inter, system-ui, sans-serif`;
       ctx.lineWidth = Math.max(1.2, i.size * 0.28);
       ctx.strokeStyle = 'rgba(10, 6, 4, 0.9)';
       ctx.strokeText(i.text, i.x, y);

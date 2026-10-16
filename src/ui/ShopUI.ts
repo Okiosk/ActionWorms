@@ -66,17 +66,17 @@ export class ShopUI {
       <div class="shop">
         <div class="shop-head">
           <h2>Choisis ton sort</h2>
-          <span class="money">✨ ${money} or</span>
+          <span class="money"><span class="ico ico-gold"></span>${this.free ? 'Grimoire ouvert' : `${money} or`}</span>
         </div>
         <div class="spell-grid">
           ${SPELLS.map(id => {
             const d = WEAPON_REGISTRY[id];
-            const cls = [id === this.selected ? 'selected' : '', !this.canAfford(id) ? 'locked' : ''].join(' ');
+            const cls = [id === this.selected ? 'selected sel-corners' : '', !this.canAfford(id) ? 'locked' : ''].join(' ');
             return `
               <button class="spell ${cls}" data-id="${id}" style="--spell-color:${d.elementColor}">
                 <span class="sicon" style="${spellIconStyle(id)}" aria-hidden="true"></span>
                 <span class="sname">${d.name}</span>
-                <span class="price ${d.price === 0 || this.free ? 'free' : ''}">${d.price === 0 || this.free ? 'Gratuit' : `${d.price} or`}</span>
+                <span class="price ${d.price === 0 || this.free ? 'free' : ''}">${d.price === 0 || this.free ? 'Gratuit' : `<span class="ico ico-gold"></span>${d.price} or`}</span>
               </button>`;
           }).join('')}
         </div>
@@ -87,7 +87,7 @@ export class ShopUI {
             ${sel.description}
             <div class="stats">${sel.spellSchool}${sel.damage > 0 ? ` · Dégâts ${sel.damage}${sel.pelletCount ? ` × ${sel.pelletCount}` : ''}` : ''} · ${sel.channel ? 'Continu (maintenir)' : `Délai ${(sel.cooldown / 60).toFixed(1).replace('.', ',')} s`}</div>
           </div>
-          <button class="btn btn-primary btn-big" id="shop-go">Entrer dans l'arène</button>
+          <button class="btn btn-primary btn-big" id="shop-go"><span class="ico ico-play"></span>Entrer dans l'arène</button>
         </div>
         <div class="hint">Double-clic ou <kbd>Entrée</kbd> pour valider · +${MONEY_KILL} or par sorcier vaincu, +${MONEY_DEATH} or par mort</div>
       </div>`;

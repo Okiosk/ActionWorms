@@ -747,7 +747,7 @@ export class Projectile {
           // Countdown above the carrier
           ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = 1;
-          ctx.font = '700 6px Inter, system-ui, sans-serif';
+          ctx.font = '700 6px "Pixelify Sans", Inter, system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.lineWidth = 1.6;
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';

@@ -783,7 +783,7 @@ export class Worm {
     ctx.fillRect(px - barWidth / 2, barY, barWidth * hpRatio, 2);
 
     // Name
-    ctx.font = '600 5.5px Inter, system-ui, sans-serif';
+    ctx.font = '600 5.5px "Pixelify Sans", Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 1.6;
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';

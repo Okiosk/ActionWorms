@@ -35,6 +35,9 @@ export class HUD {
   private lastMoney = -1;
   private lastCooldown = 0;
   private streak: number[] = [];
+  private lastObjective = '';
+  /** The gear button (opens the pause menu) */
+  public onMenu: (() => void) | null = null;
 
   constructor(container: HTMLElement) {
     this.root = container;
@@ -45,21 +48,21 @@ export class HUD {
       <div class="hud-hitflash" id="hud-hitflash"></div>
       <div class="hud-announce" id="hud-announce"></div>
       <div class="hud-tools">
-        <button class="hud-box icon-btn" id="hud-mute" title="Son (M)">🔊</button>
-        <button class="hud-box icon-btn" id="hud-fs" title="Plein écran (F11)">⛶</button>
+        <button class="icon-btn" id="hud-menu" title="Menu (Échap)"><span class="ico ico-gear"></span></button>
+        <button class="icon-btn" id="hud-mute" title="Son (M)"><span class="ico ico-sound"></span></button>
+        <button class="icon-btn" id="hud-fs" title="Plein écran (F11)"><span class="ico ico-full"></span></button>
         <div class="hud-box net-pill" id="hud-net"><span class="led"></span><span></span></div>
       </div>
       <div class="hud-objective-wrap">
-        <div class="hud-box hud-objective" id="hud-objective"></div>
+        <div class="hud-objective" id="hud-objective"></div>
         <div class="hud-mutators" id="hud-mutators"></div>
         <div class="hud-wind" id="hud-wind"></div>
       </div>
       <div class="killfeed" id="hud-killfeed"></div>
-      <div class="hud-box scoreboard" id="hud-scoreboard"></div>
-      <div class="hud-box status-box" id="hud-status">
+      <div class="studded scoreboard" id="hud-scoreboard"></div>
+      <div class="studded status-box" id="hud-status">
         <div class="hp-row">
-          <span>❤️</span>
-          <div class="bar"><div id="hud-hp"></div></div>
+          <div class="dragon-bar"><div id="hud-hp"></div></div>
           <span class="hp-val" id="hud-hp-val"></span>
         </div>
         <div class="weapon-row">
@@ -68,7 +71,7 @@ export class HUD {
           <span class="ammo" id="hud-ammo"></span>
         </div>
         <div class="reload"><div id="hud-reload"></div></div>
-        <div class="money" id="hud-money"></div>
+        <div class="money" id="hud-money"><span class="ico ico-gold"></span><span></span></div>
       </div>
     `;
     container.appendChild(hud);
@@ -93,12 +96,14 @@ export class HUD {
     this.windEl = q('#hud-wind');
 
     const muteBtn = q('#hud-mute');
-    const syncMute = () => { muteBtn.textContent = sound.enabled ? '🔊' : '🔇'; };
+    const muteIcon = muteBtn.firstElementChild as HTMLElement;
+    const syncMute = () => { muteIcon.className = `ico ${sound.enabled ? 'ico-sound' : 'ico-mute'}`; };
     syncMute();
     muteBtn.addEventListener('click', () => { sound.toggleMuted(); syncMute(); });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyM' && !(e.target instanceof HTMLInputElement)) { sound.toggleMuted(); syncMute(); }
     });
+    q('#hud-menu').addEventListener('click', () => this.onMenu?.());
     q('#hud-fs').addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
       else document.exitFullscreen().catch(() => {});
@@ -142,7 +147,7 @@ export class HUD {
     }
     const line = document.createElement('div');
     line.className = 'kill';
-    if (killer) line.innerHTML = `<b>${esc(killer)}</b> ✦ ${esc(victim)}`;
+    if (killer) line.innerHTML = `<b>${esc(killer)}</b><span class="sword flat"></span>${esc(victim)}`;
     else if (cause === 'acid') line.innerHTML = `<b>${esc(victim)}</b> s'est dissous dans l'acide`;
     else if (cause === 'lava') line.innerHTML = `<b>${esc(victim)}</b> a fondu dans la lave`;
     else line.innerHTML = `<b>${esc(victim)}</b> s'est fait exploser`;
@@ -157,15 +162,20 @@ export class HUD {
     const local = game.getLocalWorm();
 
     // Objective / score
+    let objective: string;
     if (mods.gameMode === 'teams') {
       const [r, b] = game.teamScores;
-      this.objective.innerHTML = `<span class="t0">Rouge ${r}</span> — <span class="t1">${b} Bleu</span> · objectif ${mods.fragLimit}`;
+      objective = `<span class="orb fire"></span><span class="t0">Rouge ${r}</span>&nbsp;—&nbsp;<span class="t1">${b} Bleu</span><span class="orb ice"></span> · objectif ${mods.fragLimit}`;
     } else if (mods.gameMode === 'koth') {
       const goal = mods.fragLimit * CONFIG.KOTH_SECONDS_PER_POINT;
       const mine = local ? Math.floor(local.score / 60) : 0;
-      this.objective.textContent = `👑 Tiens la zone centrale seul · toi : ${mine} / ${goal} s`;
+      objective = `👑&nbsp;Tiens la zone centrale seul · toi : ${mine} / ${goal} s`;
     } else {
-      this.objective.textContent = `⚔️ Premier à ${mods.fragLimit} frags`;
+      objective = `<span class="sword"></span>&nbsp;Premier à ${mods.fragLimit} frags`;
+    }
+    if (objective !== this.lastObjective) {
+      this.lastObjective = objective;
+      this.objective.innerHTML = objective;
     }
 
     // Active mutators (icons, name on hover) and the storm
@@ -241,7 +251,7 @@ export class HUD {
       const total = Math.max(1, Math.round(weapon.cooldown * local.rules.cooldownScale));
       this.reloadFill.style.width = ready ? '100%' : `${100 - (local.shotCooldown / total) * 100}%`;
     }
-    this.money.textContent = game.rules.freeSpells ? '✨ Grimoire ouvert' : `✨ ${local.money} or`;
+    (this.money.lastElementChild as HTMLElement).textContent = game.rules.freeSpells ? 'Grimoire ouvert' : `${local.money} or`;
     if (this.lastMoney >= 0 && local.money > this.lastMoney) this.bump(this.money, 'pop');
     this.lastMoney = local.money;
     // Spell ready again after a long cooldown: the icon pulses
