@@ -5,20 +5,20 @@ import { GameMode, MapType } from '../net/Protocol';
 import { MUTATORS, MUTATOR_GROUPS, MutatorId, rulesOf } from '../engine/Mutators';
 
 const MAPS: Record<MapType, { name: string; icon: string; desc: string }> = {
-  cave: { name: 'Grottes', icon: '💎', desc: 'Cavernes organiques, lacs souterrains et filons de cristal à faire exploser pour de l\'or.' },
-  volcano: { name: 'Volcan', icon: '🌋', desc: 'Lac de lave, cône à percer jusqu\'à la cheminée de magma, ponts de bois inflammables.' },
-  forest: { name: 'Forêt', icon: '🌳', desc: 'Arbres géants, rivière, terriers et champignons-trampolines.' },
-  citadel: { name: 'Citadelle', icon: '🏰', desc: 'Deux châteaux symétriques, douves, pont-levis et salle au trésor.' },
-  glacier: { name: 'Glacier', icon: '🏔️', desc: 'Pentes de glace glissantes, lacs gelés et grottes de glace.' },
-  sky: { name: 'Archipel', icon: '☁️', desc: 'Îles flottantes au-dessus de l\'océan : grappin indispensable.' },
-  desert: { name: 'Pyramide', icon: '🏜️', desc: 'Dunes de sable qui s\'effondrent dans les grottes, pyramide au tombeau piégé, oasis.' },
-  mine: { name: 'Mine', icon: '⛏️', desc: 'Galeries étayées sur 4 niveaux, barils de poudre explosive et filons de cristal.' }
+  cave: { name: 'Caves', icon: '💎', desc: 'Organic caverns, underground lakes and crystal veins to blow up for gold.' },
+  volcano: { name: 'Volcano', icon: '🌋', desc: 'Lava lake, a cone to drill down to the magma chimney, flammable wooden bridges.' },
+  forest: { name: 'Forest', icon: '🌳', desc: 'Giant trees, a river, burrows and trampoline mushrooms.' },
+  citadel: { name: 'Citadel', icon: '🏰', desc: 'Two mirrored castles, moats, drawbridges and a treasure room.' },
+  glacier: { name: 'Glacier', icon: '🏔️', desc: 'Slippery ice slopes, frozen lakes and ice caves.' },
+  sky: { name: 'Archipelago', icon: '☁️', desc: 'Floating islands above the ocean: the grappling hook is a must.' },
+  desert: { name: 'Pyramid', icon: '🏜️', desc: 'Sand dunes collapsing into caves, a pyramid with a trapped tomb, an oasis.' },
+  mine: { name: 'Mine', icon: '⛏️', desc: 'Timbered tunnels on 4 levels, powder kegs and crystal veins.' }
 };
 
 const MODES: { id: GameMode; name: string; desc: string }[] = [
-  { id: 'ffa', name: '<span class="sword"></span>Mêlée', desc: 'Chacun pour soi' },
-  { id: 'teams', name: '<span class="orb fire"></span>Équipes', desc: 'Rouge contre Bleu' },
-  { id: 'koth', name: '👑 Colline', desc: 'Tenir la zone' }
+  { id: 'ffa', name: '<span class="sword"></span>Brawl', desc: 'Every wizard for himself' },
+  { id: 'teams', name: '<span class="orb fire"></span>Teams', desc: 'Red versus Blue' },
+  { id: 'koth', name: '👑 Hill', desc: 'Hold the zone' }
 ];
 
 const HEALTH_OPTIONS: [number, string][] = [[50, '50'], [100, '100'], [200, '200']];
@@ -63,7 +63,7 @@ export class LobbyUI {
     } catch {
       // storage unavailable
     }
-    this.playerName = saved || 'Sorcier';
+    this.playerName = saved || 'Wizard';
   }
 
   public get currentScreen() {
@@ -71,7 +71,7 @@ export class LobbyUI {
   }
 
   private setName(name: string) {
-    this.playerName = name.trim().slice(0, 16) || 'Sorcier';
+    this.playerName = name.trim().slice(0, 16) || 'Wizard';
     try {
       localStorage.setItem('action_worms_nickname', this.playerName);
     } catch {
@@ -113,32 +113,33 @@ export class LobbyUI {
             <div class="title">ARCANE WORMS</div>
             <span class="candle blue"></span>
           </div>
-          <p class="tagline">Duel de petits sorciers · jusqu'à 8 joueurs</p>
+          <p class="tagline">Tiny wizard duels · up to 8 players</p>
         </div>
 
         <label class="field">
-          <span>Ton nom</span>
-          <input type="text" id="name" maxlength="16" value="${esc(this.playerName)}" placeholder="Ex : Merlin" />
+          <span>Your name</span>
+          <input type="text" id="name" maxlength="16" value="${esc(this.playerName)}" placeholder="e.g. Merlin" />
         </label>
 
-        <button class="btn btn-primary btn-big" id="host"><span class="ico ico-play"></span>Créer une partie</button>
+        <button class="btn btn-primary btn-big" id="host"><span class="ico ico-play"></span>Create a game</button>
 
-        <div class="divider">ou rejoindre un ami</div>
+        <div class="divider">or join a friend</div>
 
         <div class="row">
-          <input type="text" id="code" placeholder="Code ou lien d'invitation" />
-          <button class="btn" id="join">Rejoindre</button>
+          <input type="text" id="code" placeholder="Room code or invite link" />
+          <button class="btn" id="join">Join</button>
         </div>
 
         ${error ? `<div class="error">${esc(error)}</div>` : ''}
 
         <div class="controls">
-          <span><kbd>Q</kbd> <kbd>D</kbd></span><b>Se déplacer</b>
-          <span><kbd>Z</kbd> / <kbd>Espace</kbd></span><b>Sauter</b>
-          <span>Souris</span><b>Viser</b>
-          <span>Clic gauche</span><b>Lancer le sort</b>
-          <span>Clic droit (maintenir)</span><b>Grappin — <kbd>Z</kbd>/<kbd>S</kbd> pour monter/descendre</b>
-          <span><kbd>Échap</kbd></span><b>Menu</b>
+          <span><kbd>A</kbd> <kbd>D</kbd></span><b>Move <small>(Q D on AZERTY)</small></b>
+          <span><kbd>W</kbd> / <kbd>Space</kbd></span><b>Jump (hold to jump higher)</b>
+          <span>Mouse</span><b>Aim</b>
+          <span>Left click</span><b>Primary spell</b>
+          <span>Right click</span><b>Secondary spell</b>
+          <span><kbd>Shift</kbd> / <kbd>E</kbd> (hold)</span><b>Grappling hook — <kbd>W</kbd>/<kbd>S</kbd> to climb up/down</b>
+          <span><kbd>Esc</kbd></span><b>Menu</b>
         </div>
       </div>
     `, 'main');
@@ -151,7 +152,7 @@ export class LobbyUI {
     const join = () => {
       const code = normalizeRoomId(codeInput.value);
       if (!code) {
-        this.showMainMenu("Entre le code de salon (ex : liero-ab12cd) ou colle le lien d'invitation.");
+        this.showMainMenu('Enter the room code (e.g. liero-ab12cd) or paste the invite link.');
         return;
       }
       this.join(code);
@@ -163,7 +164,7 @@ export class LobbyUI {
   }
 
   private async host() {
-    this.showStatus('Création du salon…');
+    this.showStatus('Creating the lobby…');
     try {
       this.roomCode = await this.cb.onHost(this.playerName);
       this.showLobby();
@@ -175,7 +176,7 @@ export class LobbyUI {
 
   public async join(code: string) {
     this.roomCode = code;
-    this.showStatus(`Connexion au salon <b>${esc(code)}</b>…`);
+    this.showStatus(`Joining room <b>${esc(code)}</b>…`);
     try {
       await this.cb.onJoin(code, this.playerName);
       if (this.screen === 'connecting') this.showLobby();
@@ -190,7 +191,7 @@ export class LobbyUI {
     this.show(`
       <div class="card hanging">
         <div class="status"><div class="spinner"></div><span>${html}</span></div>
-        <button class="btn btn-ghost" id="cancel">Annuler</button>
+        <button class="btn btn-ghost" id="cancel">Cancel</button>
       </div>
     `, 'connecting');
     this.on('#cancel', 'click', () => {
@@ -210,28 +211,28 @@ export class LobbyUI {
     this.show(`
       <div class="card wide">
         <div class="lobby-head">
-          <h2><span class="candle"></span>Salon</h2>
+          <h2><span class="candle"></span>Lobby</h2>
           <div class="room-code">
             <span class="hint">Code</span>
             <code>${esc(this.roomCode)}</code>
-            <button class="btn btn-sm btn-primary" id="copy">Copier le lien</button>
+            <button class="btn btn-sm btn-primary" id="copy">Copy invite link</button>
           </div>
         </div>
 
         <div class="lobby-grid">
           <div class="stack">
             <div class="panel">
-              <div class="label">Joueurs <span id="count"></span></div>
+              <div class="label">Players <span id="count"></span></div>
               <div class="players" id="players"></div>
               <div class="hint" id="team-hint"></div>
             </div>
             <div class="panel">
-              <div class="label">Mode de jeu</div>
+              <div class="label">Game mode</div>
               <div class="segmented" id="modes">
                 ${MODES.map(m => `<button class="seg" data-mode="${m.id}" ${dis}>${m.name}<small>${m.desc}</small></button>`).join('')}
               </div>
               <label class="field">
-                <span id="goal-label">Objectif</span>
+                <span id="goal-label">Goal</span>
                 <div class="select-wrap"><select id="fragLimit" ${dis}></select></div>
               </label>
             </div>
@@ -239,13 +240,13 @@ export class LobbyUI {
 
           <div class="stack">
             <div class="panel">
-              <div class="label">Carte</div>
+              <div class="label">Map</div>
               <div class="segmented maps" id="maps">
                 ${(Object.keys(MAPS) as MapType[]).map(k => `<button class="seg" data-map="${k}" ${dis}><span>${MAPS[k].icon}</span>${MAPS[k].name}</button>`).join('')}
               </div>
               <div class="preview">
                 <canvas id="preview" width="400" height="250"></canvas>
-                ${isHost ? '<button class="btn btn-sm" id="reroll" title="Générer une autre carte"><span class="ico ico-help"></span>Autre carte</button>' : ''}
+                ${isHost ? '<button class="btn btn-sm" id="reroll" title="Generate another map"><span class="ico ico-help"></span>New map</button>' : ''}
               </div>
               <div class="hint" id="map-desc"></div>
             </div>
@@ -254,19 +255,19 @@ export class LobbyUI {
 
         <div class="panel mutators-panel">
           <div class="mut-head">
-            <div class="label">Mutateurs <span class="mut-count" id="mut-count"></span></div>
+            <div class="label">Mutators <span class="mut-count" id="mut-count"></span></div>
             <div class="mut-rules">
-              <span>PV</span>
+              <span>HP</span>
               <div class="mini-seg" id="hp">${HEALTH_OPTIONS.map(([v, l]) => `<button data-hp="${v}" ${dis}>${l}</button>`).join('')}</div>
-              <span><span class="sword"></span> Dégâts</span>
+              <span><span class="sword"></span> Damage</span>
               <div class="mini-seg" id="dmg">${DAMAGE_OPTIONS.map(([v, l]) => `<button data-dmg="${v}" ${dis}>${l}</button>`).join('')}</div>
             </div>
             ${isHost ? `<div class="mut-actions">
-              <button class="btn btn-sm" id="mut-random" title="Active 3 mutateurs au hasard"><span class="ico ico-help"></span>Surprise</button>
-              <button class="btn btn-sm btn-ghost" id="mut-clear"><span class="ico ico-x"></span>Tout désactiver</button>
+              <button class="btn btn-sm" id="mut-random" title="Turn on 3 random mutators"><span class="ico ico-help"></span>Surprise me</button>
+              <button class="btn btn-sm btn-ghost" id="mut-clear"><span class="ico ico-x"></span>Turn all off</button>
             </div>` : ''}
           </div>
-          <div class="hint">${isHost ? 'Clique sur une carte pour l\'activer ou la désactiver.' : 'Choisis par l\'hôte.'}</div>
+          <div class="hint">${isHost ? 'Click a card to turn it on or off.' : 'Chosen by the host.'}</div>
           ${MUTATOR_GROUPS.map(gr => `
             <div class="mut-group">
               <div class="mut-group-name">${gr.name}</div>
@@ -282,10 +283,10 @@ export class LobbyUI {
         </div>
 
         <div class="lobby-foot">
-          <button class="btn btn-ghost" id="leave">Quitter le salon</button>
+          <button class="btn btn-ghost" id="leave">Leave the lobby</button>
           ${isHost
-            ? '<button class="btn btn-primary btn-big" id="start"><span class="ico ico-play"></span>Lancer la partie</button>'
-            : `<div class="status"><div class="spinner"></div><span>En attente de l'hôte…</span></div>`}
+            ? '<button class="btn btn-primary btn-big" id="start"><span class="ico ico-play"></span>Start the game</button>'
+            : `<div class="status"><div class="spinner"></div><span>Waiting for the host…</span></div>`}
         </div>
       </div>
     `, 'lobby');
@@ -294,10 +295,10 @@ export class LobbyUI {
       const btn = e.currentTarget as HTMLButtonElement;
       const url = `${location.origin}${location.pathname}#room=${this.roomCode}`;
       navigator.clipboard?.writeText(url).then(
-        () => { btn.textContent = 'Lien copié ✓'; },
+        () => { btn.textContent = 'Link copied ✓'; },
         () => { btn.textContent = url; }
       );
-      setTimeout(() => { btn.textContent = 'Copier le lien'; }, 2000);
+      setTimeout(() => { btn.textContent = 'Copy invite link'; }, 2000);
     });
     this.on('#leave', 'click', () => {
       this.cb.onLeave();
@@ -362,14 +363,14 @@ export class LobbyUI {
         <div class="player ${p.id === g.localId ? 'me' : ''}">
           <span class="dot" style="background:${p.color};color:${p.color}"></span>
           <span class="name">${esc(p.name)}</span>
-          ${p.isHost ? '<span class="badge">Hôte</span>' : ''}
-          ${p.id === g.localId ? '<span class="badge">Toi</span>' : ''}
+          ${p.isHost ? '<span class="badge">Host</span>' : ''}
+          ${p.id === g.localId ? '<span class="badge">You</span>' : ''}
           ${chip}
         </div>`;
     }).join('');
     (this.$('#team-hint') as HTMLElement).textContent =
-      g.players.length < 2 ? 'Partage le lien pour inviter des amis.'
-        : teams && isHost ? "Clique sur l'équipe d'un joueur pour le changer de camp." : '';
+      g.players.length < 2 ? 'Share the link to invite friends.'
+        : teams && isHost ? "Click a player's team to move them to the other side." : '';
 
     this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => {
       b.classList.toggle('active', b.dataset.mode === mods.gameMode);
@@ -384,7 +385,7 @@ export class LobbyUI {
     const goal = this.$('#fragLimit') as HTMLSelectElement;
     const koth = mods.gameMode === 'koth';
     (this.$('#goal-label') as HTMLElement).textContent =
-      koth ? 'Temps à tenir la zone' : teams ? "Frags d'équipe pour gagner" : 'Frags pour gagner';
+      koth ? 'Time to hold the zone' : teams ? 'Team frags to win' : 'Frags to win';
     goal.innerHTML = FRAG_LIMITS.map(v =>
       `<option value="${v}">${koth ? `${(v * CONFIG.KOTH_SECONDS_PER_POINT) / 60} min` : v}</option>`).join('');
     goal.value = String(mods.fragLimit);
@@ -395,7 +396,7 @@ export class LobbyUI {
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });
-    (this.$('#mut-count') as HTMLElement).textContent = active.length ? `${active.length} actif${active.length > 1 ? 's' : ''}` : 'aucun : partie classique';
+    (this.$('#mut-count') as HTMLElement).textContent = active.length ? `${active.length} on` : 'none: classic game';
     this.el.querySelectorAll<HTMLElement>('[data-hp]').forEach(b => b.classList.toggle('active', Number(b.dataset.hp) === mods.maxHealth));
     this.el.querySelectorAll<HTMLElement>('[data-dmg]').forEach(b => b.classList.toggle('active', Number(b.dataset.dmg) === mods.damageScale));
 
@@ -439,24 +440,24 @@ export class LobbyUI {
       <div class="card hanging">
         <div class="title-row">
           <span class="candle ${result.isLocalWinner ? 'green' : 'red'}"></span>
-          <div class="result-title ${result.isLocalWinner ? 'win' : 'lose'}">${result.isLocalWinner ? 'Victoire !' : 'Défaite'}</div>
+          <div class="result-title ${result.isLocalWinner ? 'win' : 'lose'}">${result.isLocalWinner ? 'Victory!' : 'Defeat'}</div>
           <span class="candle ${result.isLocalWinner ? 'green' : 'red'}"></span>
         </div>
-        <p class="tagline"><b>${esc(result.winnerName)}</b> remporte la partie</p>
+        <p class="tagline"><b>${esc(result.winnerName)}</b> wins the game</p>
         <div class="plate standings-wrap"><table class="standings">
-          <tr><th>#</th><th>Sorcier</th><th class="num">${koth ? 'Zone' : 'Frags'}</th><th class="num">Morts</th></tr>
+          <tr><th>#</th><th>Wizard</th><th class="num">${koth ? 'Zone' : 'Frags'}</th><th class="num">Deaths</th></tr>
           ${rows}
         </table></div>
         ${isHost ? `
           <div class="stack">
-            <button class="btn btn-primary btn-big" id="rematch"><span class="ico ico-play"></span>Revanche</button>
+            <button class="btn btn-primary btn-big" id="rematch"><span class="ico ico-play"></span>Rematch</button>
             <div class="row">
-              <button class="btn" id="lobby" style="flex:1"><span class="ico ico-home"></span>Retour au salon</button>
-              <button class="btn btn-ghost" id="leave" style="flex:1">Quitter</button>
+              <button class="btn" id="lobby" style="flex:1"><span class="ico ico-home"></span>Back to lobby</button>
+              <button class="btn btn-ghost" id="leave" style="flex:1">Quit</button>
             </div>
           </div>` : `
-          <div class="status"><div class="spinner"></div><span>L'hôte choisit la suite…</span></div>
-          <button class="btn btn-ghost" id="leave">Quitter</button>`}
+          <div class="status"><div class="spinner"></div><span>The host is choosing what's next…</span></div>
+          <button class="btn btn-ghost" id="leave">Quit</button>`}
       </div>
     `, 'over', true);
 
@@ -472,23 +473,23 @@ export class LobbyUI {
     this.show(`
       <div class="card hanging">
         <h2>Pause</h2>
-        <p class="tagline">La partie continue pour les autres joueurs.</p>
-        <button class="btn btn-primary btn-big" id="resume"><span class="ico ico-play"></span>Reprendre</button>
-        <button class="btn" id="gfx">Graphismes : ${this.game.smoothActive ? 'lisses' : 'pixel'}</button>
-        <button class="btn" id="shake">Secousses de caméra : ${this.game.cameraFx.shakeEnabled ? 'oui' : 'non'}</button>
-        ${this.game.role === 'host' ? '<button class="btn" id="lobby"><span class="ico ico-home"></span>Arrêter et revenir au salon</button>' : ''}
-        <button class="btn btn-ghost" id="leave">Quitter la partie</button>
+        <p class="tagline">The game goes on for the other players.</p>
+        <button class="btn btn-primary btn-big" id="resume"><span class="ico ico-play"></span>Resume</button>
+        <button class="btn" id="gfx">Graphics: ${this.game.smoothActive ? 'smooth' : 'pixel'}</button>
+        <button class="btn" id="shake">Screen shake: ${this.game.cameraFx.shakeEnabled ? 'on' : 'off'}</button>
+        ${this.game.role === 'host' ? '<button class="btn" id="lobby"><span class="ico ico-home"></span>Stop and go back to the lobby</button>' : ''}
+        <button class="btn btn-ghost" id="leave">Leave the game</button>
       </div>
     `, 'pause', true);
     this.on('#resume', 'click', () => this.hide());
     this.on('#gfx', 'click', (e) => {
       const smooth = this.game.setSmoothTerrain(!this.game.smoothActive);
-      (e.currentTarget as HTMLButtonElement).textContent = `Graphismes : ${smooth ? 'lisses' : 'pixel'}`;
+      (e.currentTarget as HTMLButtonElement).textContent = `Graphics: ${smooth ? 'smooth' : 'pixel'}`;
     });
     this.on('#shake', 'click', (e) => {
       const fx = this.game.cameraFx;
       fx.setShake(!fx.shakeEnabled);
-      (e.currentTarget as HTMLButtonElement).textContent = `Secousses de caméra : ${fx.shakeEnabled ? 'oui' : 'non'}`;
+      (e.currentTarget as HTMLButtonElement).textContent = `Screen shake: ${fx.shakeEnabled ? 'on' : 'off'}`;
     });
     this.on('#lobby', 'click', () => this.game.returnToLobby());
     this.on('#leave', 'click', () => {
@@ -500,9 +501,9 @@ export class LobbyUI {
   public showDisconnected() {
     this.show(`
       <div class="card hanging">
-        <h2>Connexion perdue</h2>
-        <p class="tagline">L'hôte a quitté la partie ou la connexion a été interrompue.</p>
-        <button class="btn btn-primary" id="menu"><span class="ico ico-home"></span>Retour au menu</button>
+        <h2>Connection lost</h2>
+        <p class="tagline">The host left the game or the connection was interrupted.</p>
+        <button class="btn btn-primary" id="menu"><span class="ico ico-home"></span>Back to menu</button>
       </div>
     `, 'disconnected');
     this.on('#menu', 'click', () => {

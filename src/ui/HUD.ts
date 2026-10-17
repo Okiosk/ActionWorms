@@ -18,10 +18,8 @@ export class HUD {
   private status: HTMLElement;
   private hpFill: HTMLElement;
   private hpVal: HTMLElement;
-  private weaponIcon: HTMLElement;
-  private weaponName: HTMLElement;
-  private ammo: HTMLElement;
-  private reloadFill: HTMLElement;
+  /** Primary (left click) and secondary (right click) spell rows */
+  private slots: { icon: HTMLElement; name: HTMLElement; state: HTMLElement; fill: HTMLElement; lastCooldown: number }[] = [];
   private money: HTMLElement;
   private net: HTMLElement;
   private mutators: HTMLElement;
@@ -33,7 +31,6 @@ export class HUD {
   private announce!: HTMLElement;
   private lastHp = -1;
   private lastMoney = -1;
-  private lastCooldown = 0;
   private streak: number[] = [];
   private lastObjective = '';
   /** The gear button (opens the pause menu) */
@@ -48,9 +45,9 @@ export class HUD {
       <div class="hud-hitflash" id="hud-hitflash"></div>
       <div class="hud-announce" id="hud-announce"></div>
       <div class="hud-tools">
-        <button class="icon-btn" id="hud-menu" title="Menu (Échap)"><span class="ico ico-gear"></span></button>
-        <button class="icon-btn" id="hud-mute" title="Son (M)"><span class="ico ico-sound"></span></button>
-        <button class="icon-btn" id="hud-fs" title="Plein écran (F11)"><span class="ico ico-full"></span></button>
+        <button class="icon-btn" id="hud-menu" title="Menu (Esc)"><span class="ico ico-gear"></span></button>
+        <button class="icon-btn" id="hud-mute" title="Sound (M)"><span class="ico ico-sound"></span></button>
+        <button class="icon-btn" id="hud-fs" title="Fullscreen (F11)"><span class="ico ico-full"></span></button>
         <div class="hud-box net-pill" id="hud-net"><span class="led"></span><span></span></div>
       </div>
       <div class="hud-objective-wrap">
@@ -65,12 +62,16 @@ export class HUD {
           <div class="dragon-bar"><div id="hud-hp"></div></div>
           <span class="hp-val" id="hud-hp-val"></span>
         </div>
-        <div class="weapon-row">
-          <span class="sicon small" id="hud-wicon"></span>
-          <span class="wname" id="hud-wname"></span>
-          <span class="ammo" id="hud-ammo"></span>
-        </div>
-        <div class="reload"><div id="hud-reload"></div></div>
+        ${['LMB', 'RMB'].map((key, i) => `
+        <div class="spell-slot slot${i}">
+          <div class="weapon-row">
+            <span class="mouse-key">${key}</span>
+            <span class="sicon small"></span>
+            <span class="wname"></span>
+            <span class="ammo"></span>
+          </div>
+          <div class="reload"><div></div></div>
+        </div>`).join('')}
         <div class="money" id="hud-money"><span class="ico ico-gold"></span><span></span></div>
       </div>
     `;
@@ -83,10 +84,13 @@ export class HUD {
     this.status = q('#hud-status');
     this.hpFill = q('#hud-hp');
     this.hpVal = q('#hud-hp-val');
-    this.weaponIcon = q('#hud-wicon');
-    this.weaponName = q('#hud-wname');
-    this.ammo = q('#hud-ammo');
-    this.reloadFill = q('#hud-reload');
+    this.slots = [...hud.querySelectorAll<HTMLElement>('.spell-slot')].map(el => ({
+      icon: el.querySelector('.sicon') as HTMLElement,
+      name: el.querySelector('.wname') as HTMLElement,
+      state: el.querySelector('.ammo') as HTMLElement,
+      fill: el.querySelector('.reload > div') as HTMLElement,
+      lastCooldown: 0
+    }));
     this.money = q('#hud-money');
     this.net = q('#hud-net');
     this.mutators = q('#hud-mutators');
@@ -140,17 +144,17 @@ export class HUD {
       this.streak = this.streak.filter(t => now - t < 4500);
       this.streak.push(now);
       const n = this.streak.length;
-      const words = ['', 'Éliminé !', 'Double élimination !', 'Triple élimination !', 'Carnage !', 'Inarrêtable !'];
+      const words = ['', 'Eliminated!', 'Double kill!', 'Triple kill!', 'Carnage!', 'Unstoppable!'];
       this.shout(words[Math.min(n, words.length - 1)], n > 1 ? 'streak' : 'kill');
     } else if (onMe) {
-      this.shout(killer ? `Éliminé par ${killer}` : 'K.O.', 'dead');
+      this.shout(killer ? `Killed by ${killer}` : 'K.O.', 'dead');
     }
     const line = document.createElement('div');
     line.className = 'kill';
     if (killer) line.innerHTML = `<b>${esc(killer)}</b><span class="sword flat"></span>${esc(victim)}`;
-    else if (cause === 'acid') line.innerHTML = `<b>${esc(victim)}</b> s'est dissous dans l'acide`;
-    else if (cause === 'lava') line.innerHTML = `<b>${esc(victim)}</b> a fondu dans la lave`;
-    else line.innerHTML = `<b>${esc(victim)}</b> s'est fait exploser`;
+    else if (cause === 'acid') line.innerHTML = `<b>${esc(victim)}</b> dissolved in acid`;
+    else if (cause === 'lava') line.innerHTML = `<b>${esc(victim)}</b> melted in lava`;
+    else line.innerHTML = `<b>${esc(victim)}</b> blew themselves up`;
     this.killfeed.prepend(line);
     while (this.killfeed.children.length > 4) this.killfeed.lastElementChild?.remove();
     setTimeout(() => line.classList.add('fade'), 4000);
@@ -165,13 +169,13 @@ export class HUD {
     let objective: string;
     if (mods.gameMode === 'teams') {
       const [r, b] = game.teamScores;
-      objective = `<span class="orb fire"></span><span class="t0">Rouge ${r}</span>&nbsp;—&nbsp;<span class="t1">${b} Bleu</span><span class="orb ice"></span> · objectif ${mods.fragLimit}`;
+      objective = `<span class="orb fire"></span><span class="t0">Red ${r}</span>&nbsp;—&nbsp;<span class="t1">${b} Blue</span><span class="orb ice"></span> · goal ${mods.fragLimit}`;
     } else if (mods.gameMode === 'koth') {
       const goal = mods.fragLimit * CONFIG.KOTH_SECONDS_PER_POINT;
       const mine = local ? Math.floor(local.score / 60) : 0;
-      objective = `👑&nbsp;Tiens la zone centrale seul · toi : ${mine} / ${goal} s`;
+      objective = `👑&nbsp;Hold the central zone alone · you: ${mine} / ${goal} s`;
     } else {
-      objective = `<span class="sword"></span>&nbsp;Premier à ${mods.fragLimit} frags`;
+      objective = `<span class="sword"></span>&nbsp;First to ${mods.fragLimit} frags`;
     }
     if (objective !== this.lastObjective) {
       this.lastObjective = objective;
@@ -194,10 +198,10 @@ export class HUD {
     const stalled = game.role === 'client' && performance.now() - game.net.lastPacketTime > 1500;
     this.net.classList.toggle('bad', !game.net.isConnected);
     this.net.classList.toggle('warn', game.net.isConnected && stalled);
-    if (!game.net.isConnected) netText.textContent = 'Déconnecté';
-    else if (stalled) netText.textContent = "L'hôte ne répond pas…";
-    else if (game.role === 'host' && game.net.guestCount === 0) netText.textContent = 'Seul dans le salon';
-    else netText.textContent = game.net.pingMs ? `${game.net.pingMs} ms` : 'Connecté';
+    if (!game.net.isConnected) netText.textContent = 'Disconnected';
+    else if (stalled) netText.textContent = 'Host not responding…';
+    else if (game.role === 'host' && game.net.guestCount === 0) netText.textContent = 'Alone in the lobby';
+    else netText.textContent = game.net.pingMs ? `${game.net.pingMs} ms` : 'Connected';
 
     // Scoreboard
     const koth = mods.gameMode === 'koth';
@@ -235,30 +239,37 @@ export class HUD {
     this.hpFill.className = pct < 30 ? 'crit' : pct < 60 ? 'warn' : '';
     this.hpVal.textContent = String(Math.ceil(local.health));
 
-    const weapon = local.weapon;
-    if (this.weaponIcon.dataset.id !== weapon.id) {
-      this.weaponIcon.dataset.id = weapon.id;
-      this.weaponIcon.setAttribute('style', spellIconStyle(weapon.id));
-    }
-    this.weaponName.textContent = weapon.name;
-    if (local.sheepTimer > 0) {
-      this.ammo.textContent = 'Bêêê !';
-      this.reloadFill.style.width = '0%';
-    } else {
-      // Only a short cooldown between two casts
-      const ready = local.shotCooldown <= 0;
-      this.ammo.textContent = ready ? 'Prêt' : `${(local.shotCooldown / 60).toFixed(1)} s`;
+    // Primary and secondary spells: icon, name, cooldown
+    const spells = [
+      { weapon: local.weapon, cooldown: local.shotCooldown },
+      { weapon: local.weapon2, cooldown: local.shotCooldown2 }
+    ];
+    spells.forEach(({ weapon, cooldown }, i) => {
+      const slot = this.slots[i];
+      if (!slot) return;
+      if (slot.icon.dataset.id !== weapon.id) {
+        slot.icon.dataset.id = weapon.id;
+        slot.icon.setAttribute('style', spellIconStyle(weapon.id));
+        slot.name.textContent = weapon.name;
+      }
+      if (local.sheepTimer > 0) {
+        slot.state.textContent = 'Baaa!';
+        slot.fill.style.width = '0%';
+        return;
+      }
+      const ready = cooldown <= 0;
+      slot.state.textContent = ready ? 'Ready' : `${(cooldown / 60).toFixed(1)} s`;
       const total = Math.max(1, Math.round(weapon.cooldown * local.rules.cooldownScale));
-      this.reloadFill.style.width = ready ? '100%' : `${100 - (local.shotCooldown / total) * 100}%`;
-    }
-    (this.money.lastElementChild as HTMLElement).textContent = game.rules.freeSpells ? 'Grimoire ouvert' : `${local.money} or`;
+      slot.fill.style.width = ready ? '100%' : `${100 - (cooldown / total) * 100}%`;
+      // Ready again after a long cooldown: the icon pulses
+      slot.lastCooldown = Math.max(slot.lastCooldown, cooldown);
+      if (ready) {
+        if (slot.lastCooldown > 30) this.bump(slot.icon, 'ready');
+        slot.lastCooldown = 0;
+      }
+    });
+    (this.money.lastElementChild as HTMLElement).textContent = game.rules.freeSpells ? 'Open Grimoire' : `${local.money} gold`;
     if (this.lastMoney >= 0 && local.money > this.lastMoney) this.bump(this.money, 'pop');
     this.lastMoney = local.money;
-    // Spell ready again after a long cooldown: the icon pulses
-    this.lastCooldown = Math.max(this.lastCooldown, local.shotCooldown);
-    if (local.shotCooldown <= 0) {
-      if (this.lastCooldown > 30) this.bump(this.weaponIcon, 'ready');
-      this.lastCooldown = 0;
-    }
   }
 }

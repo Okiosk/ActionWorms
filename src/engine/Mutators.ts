@@ -17,33 +17,33 @@ export interface MutatorInfo {
 }
 
 export const MUTATOR_GROUPS: { id: MutatorInfo['group']; name: string }[] = [
-  { id: 'move', name: 'Mouvement' },
+  { id: 'move', name: 'Movement' },
   { id: 'combat', name: 'Combat' },
-  { id: 'crazy', name: 'Délires' },
-  { id: 'rules', name: 'Règles' }
+  { id: 'crazy', name: 'Madness' },
+  { id: 'rules', name: 'Rules' }
 ];
 
 export const MUTATORS: MutatorInfo[] = [
-  { id: 'moon', icon: '🌙', name: 'Gravité lunaire', desc: 'Sauts immenses, chutes lentes.', group: 'move' },
-  { id: 'turbo', icon: '⚡', name: 'Turbo', desc: 'Les sorciers courent 50 % plus vite.', group: 'move' },
-  { id: 'superJump', icon: '🦘', name: 'Super-sauts', desc: 'Des bonds de kangourou.', group: 'move' },
-  { id: 'infiniteRope', icon: '🪢', name: 'Grappin infini', desc: 'Le grappin s\'accroche à n\'importe quelle distance.', group: 'move' },
+  { id: 'moon', icon: '🌙', name: 'Moon gravity', desc: 'Huge jumps, slow falls.', group: 'move' },
+  { id: 'turbo', icon: '⚡', name: 'Turbo', desc: 'Wizards run 50% faster.', group: 'move' },
+  { id: 'superJump', icon: '🦘', name: 'Super jumps', desc: 'Kangaroo leaps.', group: 'move' },
+  { id: 'infiniteRope', icon: '🪢', name: 'Endless rope', desc: 'The grappling hook catches at any distance.', group: 'move' },
 
-  { id: 'megaBlast', icon: '💥', name: 'Méga-explosions', desc: 'Cratères et souffles deux fois plus gros.', group: 'combat' },
-  { id: 'frenzy', icon: '⏩', name: 'Frénésie', desc: 'Les sorts se relancent deux fois et demie plus vite.', group: 'combat' },
-  { id: 'vampire', icon: '🧛', name: 'Vampirisme', desc: 'Chaque dégât infligé te soigne de moitié.', group: 'combat' },
-  { id: 'regen', icon: '❤️', name: 'Régénération', desc: 'Les sorciers récupèrent 3 PV par seconde.', group: 'combat' },
-  { id: 'ricochet', icon: '🎱', name: 'Ricochets', desc: 'Tous les sorts rebondissent 3 fois avant d\'exploser.', group: 'combat' },
+  { id: 'megaBlast', icon: '💥', name: 'Mega blasts', desc: 'Craters and blasts twice as big.', group: 'combat' },
+  { id: 'frenzy', icon: '⏩', name: 'Frenzy', desc: 'Spells recharge two and a half times faster.', group: 'combat' },
+  { id: 'vampire', icon: '🧛', name: 'Vampirism', desc: 'Half of the damage you deal heals you.', group: 'combat' },
+  { id: 'regen', icon: '❤️', name: 'Regeneration', desc: 'Wizards heal 3 HP per second.', group: 'combat' },
+  { id: 'ricochet', icon: '🎱', name: 'Ricochets', desc: 'Every spell bounces 3 times before exploding.', group: 'combat' },
 
-  { id: 'chaos', icon: '🎲', name: 'Sorts aléatoires', desc: 'Après chaque lancer, ton sort change au hasard.', group: 'crazy' },
-  { id: 'martyr', icon: '💣', name: 'Martyrs', desc: 'Les sorciers explosent en mourant. Gare aux kamikazes !', group: 'crazy' },
-  { id: 'ghosts', icon: '👻', name: 'Fantômes', desc: 'Les ennemis sont invisibles… sauf quand ils lancent un sort ou sont touchés.', group: 'crazy' },
-  { id: 'wind', icon: '🌬️', name: 'Tempête', desc: 'Un vent qui tourne pousse les sorts et les sorciers en l\'air.', group: 'crazy' },
-  { id: 'risingLava', icon: '🌋', name: 'Lave montante', desc: 'Au bout de 30 s, la lave monte du fond de la carte. Grimpez !', group: 'crazy' },
+  { id: 'chaos', icon: '🎲', name: 'Random spells', desc: 'After each cast, that spell turns into a random one.', group: 'crazy' },
+  { id: 'martyr', icon: '💣', name: 'Martyrs', desc: 'Wizards explode when they die. Beware of kamikazes!', group: 'crazy' },
+  { id: 'ghosts', icon: '👻', name: 'Ghosts', desc: 'Enemies are invisible… except when they cast or get hit.', group: 'crazy' },
+  { id: 'wind', icon: '🌬️', name: 'Storm', desc: 'A shifting wind pushes spells and airborne wizards.', group: 'crazy' },
+  { id: 'risingLava', icon: '🌋', name: 'Rising lava', desc: 'After 30 s, lava rises from the bottom of the map. Climb!', group: 'crazy' },
 
-  { id: 'richMode', icon: '💰', name: 'Grimoire ouvert', desc: 'Tous les sorts sont gratuits.', group: 'rules' },
-  { id: 'noSelfDamage', icon: '🛡️', name: 'Pas d\'auto-dégâts', desc: 'Tes propres sorts ne te blessent pas.', group: 'rules' },
-  { id: 'noHazards', icon: '🚫', name: 'Sans acide ni lave', desc: 'L\'acide disparaît et la lave devient de l\'eau.', group: 'rules' }
+  { id: 'richMode', icon: '💰', name: 'Open Grimoire', desc: 'Every spell is free.', group: 'rules' },
+  { id: 'noSelfDamage', icon: '🛡️', name: 'No self-damage', desc: 'Your own spells do not hurt you.', group: 'rules' },
+  { id: 'noHazards', icon: '🚫', name: 'No acid or lava', desc: 'Acid is gone and lava turns into water.', group: 'rules' }
 ];
 
 export const has = (mutators: readonly MutatorId[] | undefined, id: MutatorId) => !!mutators && mutators.includes(id);

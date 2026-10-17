@@ -782,7 +782,10 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
 .dragon-bar > div.crit { animation: crit 0.5s steps(1) infinite; }
 @keyframes crit { 50% { filter: brightness(1.6); } }
 .hp-val { flex: 1; text-align: right; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.spell-slot { display: flex; flex-direction: column; gap: 3px; }
 .weapon-row { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.weapon-row .sicon.small { width: 24px; height: 24px; }
+.spell-slot .reload { height: calc(10 * var(--px)); }
 .weapon-row .wname { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ammo { font-size: 14px; color: var(--cream-dim); font-variant-numeric: tabular-nums; }
 /* Cooldown: the Medieval bar, 3-sliced so it stretches */
@@ -822,7 +825,7 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
 
 .shop {
   width: 100%;
-  max-width: 860px;
+  max-width: 1120px;
   max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
@@ -832,25 +835,58 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
 .shop-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shop-head h2 { text-align: left; font-size: 26px; }
 
-.spell-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
+.shop-body {
+  flex: 1 1 auto;
+  min-height: 140px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 0 6px 6px;
 }
-.spell {
+.slot-title {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 4px 2px;
-  border-image-source: url('../assets/ui/btn-dark.png');
-  cursor: pointer;
-  text-align: center;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 17px;
+  color: var(--gold);
+  text-shadow: var(--outline);
+}
+.slot-title small { font-size: 13px; color: var(--cream-dim); }
+/* LMB / RMB tag */
+.mouse-key {
+  --px: 2px;
+  flex: none;
+  align-self: center;
+  padding: 0 3px;
+  border-style: solid;
+  border-width: calc(2 * var(--px)) calc(2 * var(--px)) calc(3 * var(--px));
+  border-image: url('../assets/ui/btn-light.png') 3 3 4 fill stretch;
+  image-rendering: pixelated;
+  font-size: 11px;
+  line-height: 1.2;
   color: var(--cream);
   text-shadow: var(--outline);
 }
+.slot1 .mouse-key, .slot-title:nth-of-type(3) .mouse-key { border-image-source: url('../assets/ui/btn-dark.png'); }
+.spell-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 6px;
+  padding: 4px 2px;
+}
+.spell {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 2px 4px;
+  border-image-source: url('../assets/ui/btn-dark.png');
+  cursor: pointer;
+  text-align: left;
+  color: var(--cream);
+  text-shadow: var(--outline);
+}
+.spell .sicon { grid-row: 1 / 3; width: 30px; height: 30px; margin: 4px 2px; }
 .spell:hover:not(.locked) { filter: brightness(1.12); }
 .spell.selected { border-image-source: url('../assets/ui/btn-orange.png'); }
 .spell.locked { filter: grayscale(0.9) brightness(0.7); cursor: not-allowed; }
@@ -864,13 +900,18 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
 }
 .sicon.big { width: 58px; height: 58px; }
 .sicon.small { width: 30px; height: 30px; }
-.spell .sname { font-size: 14px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
+.spell .sname { font-size: 13px; line-height: 1.05; align-self: end; }
+.spell .price { align-self: start; }
 .spell .price { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--gold); }
 .spell .price.free { color: var(--ok); }
 .spell .price .ico-gold { width: calc(7 * var(--px) * 0.6); height: calc(9 * var(--px) * 0.6); }
 
 .shop-head, .spell-detail, .shop .hint { flex: none; }
-.spell-grid { flex: 1 1 auto; min-height: 120px; }
+.loadout { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; color: var(--cream); font-size: 14px; }
+.loadout .sicon.small { width: 22px; height: 22px; }
+.loadout .plus { color: var(--gold); margin: 0 2px; }
+.loadout .cost { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--gold); }
+.loadout .cost .ico-gold { width: calc(7 * var(--px) * 0.6); height: calc(9 * var(--px) * 0.6); }
 .spell-detail {
   display: flex;
   flex-wrap: wrap;
@@ -886,9 +927,9 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
 .shop .hint { color: var(--cream-dim); text-shadow: var(--outline); }
 
 /* Scrollbars in the wood */
-.spell-grid::-webkit-scrollbar, #menu-overlay::-webkit-scrollbar { width: 12px; }
-.spell-grid::-webkit-scrollbar-track, #menu-overlay::-webkit-scrollbar-track { background: rgba(38, 20, 11, 0.5); }
-.spell-grid::-webkit-scrollbar-thumb, #menu-overlay::-webkit-scrollbar-thumb { background: #c47a3e; border: 3px solid #5a2f17; }
+.shop-body::-webkit-scrollbar, #menu-overlay::-webkit-scrollbar { width: 12px; }
+.shop-body::-webkit-scrollbar-track, #menu-overlay::-webkit-scrollbar-track { background: rgba(38, 20, 11, 0.5); }
+.shop-body::-webkit-scrollbar-thumb, #menu-overlay::-webkit-scrollbar-thumb { background: #c47a3e; border: 3px solid #5a2f17; }
 
 /* ── Juice: screen-edge hit flash, low-health vignette, announcer, HUD bumps ── */
 
@@ -962,3 +1003,4 @@ table.standings { width: 100%; border-collapse: collapse; font-size: 16px; }
   0% { box-shadow: 0 0 0 2px var(--ink), 0 0 0 10px rgba(255, 211, 77, 0.9); transform: scale(1.3); }
   100% { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px #8f5a35; transform: scale(1); }
 }
+.controls b small { font-size: 12px; color: var(--plate-text); }

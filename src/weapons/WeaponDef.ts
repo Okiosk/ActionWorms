@@ -29,10 +29,13 @@ export type WeaponId =
 /** Lasting curses applied to the wizards that are hit */
 export type StatusEffect = 'sheep' | 'bubble' | 'drunk';
 
+/** Primary = left click, the spells that kill · secondary = right click, utility */
+export type SpellSlot = 'primary' | 'secondary';
+
 export interface WeaponDef {
   id: WeaponId;
   name: string;
-  description: string;
+  slot: SpellSlot;
   price: number;           // 0 = free
   cooldown: number;        // ticks between two casts (no ammo, no reload)
   projectileSpeed: number;

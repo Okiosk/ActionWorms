@@ -36,7 +36,7 @@ window.addEventListener('DOMContentLoaded', () => {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
           stopJoinRetry();
-          reject(new Error("L'hôte ne répond pas."));
+          reject(new Error('The host is not answering.'));
         }, 8000);
         game.onWelcome = () => {
           clearTimeout(timeout);
@@ -70,7 +70,7 @@ window.addEventListener('DOMContentLoaded', () => {
   };
 
   game.onLocalDeath = (worm) => {
-    shop.show(worm, (weaponId) => game.chooseWeapon(weaponId), game.rules.freeSpells);
+    shop.show(worm, (primary, secondary) => game.chooseWeapon(primary, secondary), game.rules.freeSpells);
   };
 
   game.onKill = (killer, victim, cause, killerId, victimId) =>
@@ -149,8 +149,9 @@ window.addEventListener('DOMContentLoaded', () => {
       up: !!(keys.KeyW || keys.KeyZ || keys.ArrowUp),
       down: !!(keys.KeyS || keys.ArrowDown),
       jump: !!(keys.KeyW || keys.KeyZ || keys.Space || keys.ArrowUp),
-      fire: mouseLeft || !!keys.KeyF,
-      rope: mouseRight || !!keys.KeyE || !!keys.ShiftLeft || !!keys.ShiftRight,
+      fire: mouseLeft || !!keys.KeyF,                                   // primary spell
+      fire2: mouseRight || !!keys.KeyR,                                 // secondary spell
+      rope: !!keys.ShiftLeft || !!keys.ShiftRight || !!keys.KeyE,       // grappling hook
       aimAngle: Math.atan2(world.y - local.y, world.x - local.x)
     };
   }

@@ -64,8 +64,8 @@ export class NetworkManager {
         console.error('PeerJS error:', err);
         if (!opened) {
           reject(new Error(err.type === 'unavailable-id'
-            ? 'Code de salon déjà utilisé, réessayez.'
-            : 'Impossible de contacter le serveur de connexion (' + err.type + ').'));
+            ? 'This room code is already taken, try again.'
+            : 'Cannot reach the connection server (' + err.type + ').'));
         }
       });
     });
@@ -87,7 +87,7 @@ export class NetworkManager {
         reject(new Error(message));
       };
       const timeoutId = window.setTimeout(
-        () => fail("Délai dépassé : impossible de joindre l'hôte. Vérifiez le code."),
+        () => fail("Timed out: couldn't reach the host. Check the code."),
         JOIN_TIMEOUT_MS
       );
 
@@ -111,7 +111,7 @@ export class NetworkManager {
         conn.on('close', () => this.handleDisconnect(target));
         conn.on('error', (err) => {
           console.error('Connection error:', err);
-          fail('Impossible de rejoindre la partie.');
+          fail('Could not join the game.');
         });
       });
 
@@ -119,8 +119,8 @@ export class NetworkManager {
         console.error('Peer error on client:', err);
         if (settled) return;
         fail(err.type === 'peer-unavailable'
-          ? `Le salon « ${target} » est introuvable. Vérifiez le code.`
-          : 'Erreur de connexion (' + err.type + ').');
+          ? `Room "${target}" not found. Check the code.`
+          : 'Connection error (' + err.type + ').');
       });
     });
   }

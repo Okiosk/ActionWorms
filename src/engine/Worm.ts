@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import { WeaponDef, WeaponId, StatusEffect } from '../weapons/WeaponDef';
-import { WEAPON_REGISTRY, DEFAULT_WEAPON, MONEY_START } from '../weapons/WeaponRegistry';
+import { WEAPON_REGISTRY, DEFAULT_WEAPON, DEFAULT_SECONDARY, MONEY_START } from '../weapons/WeaponRegistry';
 import { Terrain } from './Terrain';
 import { NinjaRope } from './NinjaRope';
 import { ParticleManager } from './Particles';
@@ -15,7 +15,8 @@ export interface WormInput {
   up: boolean;
   down: boolean;
   jump: boolean;
-  fire: boolean;
+  fire: boolean;   // primary spell (left click)
+  fire2?: boolean; // secondary spell (right click)
   rope: boolean;
   aimAngle?: number;
 }
@@ -31,7 +32,7 @@ export interface WormFxEvent { type: 'land' | 'jump' | 'step'; x: number; y: num
 export const WORM_FX: WormFxEvent[] = [];
 
 export const EMPTY_INPUT: WormInput = {
-  left: false, right: false, up: false, down: false, jump: false, fire: false, rope: false
+  left: false, right: false, up: false, down: false, jump: false, fire: false, fire2: false, rope: false
 };
 
 // Collision probes, relative to the wizard's centre (sprite ≈ 10 × 11 px)
@@ -115,9 +116,12 @@ export class Worm {
   private wasOnGround = true;
   private airFall = 0;
 
+  /** Primary spell (left click) and secondary spell (right click), each with its own cooldown */
   public weapon: WeaponDef = WEAPON_REGISTRY[DEFAULT_WEAPON];
-  /** Ticks before the next cast */
+  public weapon2: WeaponDef = WEAPON_REGISTRY[DEFAULT_SECONDARY];
+  /** Ticks before the next cast of the primary / secondary spell */
   public shotCooldown: number = 0;
+  public shotCooldown2: number = 0;
 
   constructor(id: string, name: string, color: string) {
     this.id = id;
@@ -125,9 +129,16 @@ export class Worm {
     this.color = color;
   }
 
+  /** Puts the spell in its slot (primary or secondary) */
   public setWeapon(id: WeaponId) {
-    this.weapon = WEAPON_REGISTRY[id] || WEAPON_REGISTRY[DEFAULT_WEAPON];
-    this.shotCooldown = 0;
+    const def = WEAPON_REGISTRY[id];
+    if (def?.slot === 'secondary') {
+      this.weapon2 = def;
+      this.shotCooldown2 = 0;
+    } else {
+      this.weapon = def || WEAPON_REGISTRY[DEFAULT_WEAPON];
+      this.shotCooldown = 0;
+    }
   }
 
   public applyModifiers(mods: MatchModifiers) {
@@ -151,6 +162,7 @@ export class Worm {
     this.waitingForShop = false;
     this.rope.release();
     this.shotCooldown = 0;
+    this.shotCooldown2 = 0;
   }
 
   /** Staff swing animation (called whenever a spell is cast, on every machine) */
@@ -207,6 +219,7 @@ export class Worm {
 
     if (fx) {
       if (this.shotCooldown > 0) this.shotCooldown--;
+      if (this.shotCooldown2 > 0) this.shotCooldown2--;
       if (this.channelTimer > 0) this.channelTimer--;
     }
 
@@ -224,7 +237,8 @@ export class Worm {
       }
     }
 
-    if (input.fire) this.attemptFire(fx.onShoot);
+    if (input.fire) this.attemptFire(fx.onShoot, false);
+    if (input.fire2) this.attemptFire(fx.onShoot, true);
   }
 
   /** Movement: aim, rope, walking, jumping, gravity and collisions. */
@@ -413,11 +427,15 @@ export class Worm {
     }
   }
 
-  /** A cast, then a short cooldown. A sheep cannot cast. */
-  private attemptFire(onShoot: (worm: Worm, weapon: WeaponDef, angle: number) => void) {
-    if (this.shotCooldown > 0 || this.sheepTimer > 0) return;
-    this.shotCooldown = Math.max(1, Math.round(this.weapon.cooldown * this.rules.cooldownScale));
-    onShoot(this, this.weapon, this.aimAngle);
+  /** A cast, then a short cooldown (one per slot). A sheep cannot cast. */
+  private attemptFire(onShoot: (worm: Worm, weapon: WeaponDef, angle: number) => void, secondary: boolean) {
+    if (this.sheepTimer > 0) return;
+    const weapon = secondary ? this.weapon2 : this.weapon;
+    if ((secondary ? this.shotCooldown2 : this.shotCooldown) > 0) return;
+    const cd = Math.max(1, Math.round(weapon.cooldown * this.rules.cooldownScale));
+    if (secondary) this.shotCooldown2 = cd;
+    else this.shotCooldown = cd;
+    onShoot(this, weapon, this.aimAngle);
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -711,7 +729,7 @@ export class Worm {
 
     // Spell focus: a glowing orb floating in the aim direction (bigger right after casting)
     if (!sheep) {
-      const casting = this.shotCooldown > 0 || now - this.castAt < 200;
+      const casting = this.shotCooldown > 0 || this.shotCooldown2 > 0 || now - this.castAt < 200;
       const ox = px + f * 1.5 + aimCos * 9;
       const oy = py - 5 * up + aimSin * 9;
       const pulse = 0.85 + 0.15 * Math.sin(now * 0.008);

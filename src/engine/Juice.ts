@@ -69,7 +69,7 @@ interface FloatText {
   life: number;
 }
 
-/** Damage numbers, "+75 or", "K.O. !" … popping out of the world */
+/** Damage numbers, "+75 gold", "K.O.!" … popping out of the world */
 export class FloatingTexts {
   private items: FloatText[] = [];
 

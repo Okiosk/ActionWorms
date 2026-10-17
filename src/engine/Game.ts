@@ -12,7 +12,7 @@ import { Projectile, ProjectileWorld } from './Projectile';
 import { ParticleManager } from './Particles';
 import { sound } from './SoundEffects';
 import { WeaponDef, WeaponId } from '../weapons/WeaponDef';
-import { WEAPON_REGISTRY, DEFAULT_WEAPON, MONEY_KILL, MONEY_DEATH } from '../weapons/WeaponRegistry';
+import { WEAPON_REGISTRY, DEFAULT_WEAPON, DEFAULT_SECONDARY, PRIMARY_IDS, SECONDARY_IDS, MONEY_KILL, MONEY_DEATH } from '../weapons/WeaponRegistry';
 import { NetworkManager } from '../net/NetworkManager';
 import {
   NetEvent,
@@ -387,26 +387,29 @@ export class Game implements ProjectileWorld {
     if (local) this.onLocalDeath?.(local);
   }
 
-  /** The local player confirmed a spell in the grimoire. */
-  public chooseWeapon(weaponId: WeaponId) {
+  /** The local player confirmed a primary and a secondary spell in the grimoire. */
+  public chooseWeapon(weaponId: WeaponId, secondaryId: WeaponId = DEFAULT_SECONDARY) {
     if (this.role === 'host') {
-      this.applyWeaponChoice(this.localId, weaponId);
+      this.applyWeaponChoice(this.localId, weaponId, secondaryId);
     } else {
-      this.net.broadcast({ type: 'SELECT_WEAPON', weaponId });
+      this.net.broadcast({ type: 'SELECT_WEAPON', weaponId, secondaryId });
     }
   }
 
-  /** Host: pay for the spell (if affordable) and respawn the wizard. */
-  private applyWeaponChoice(wormId: string, weaponId: WeaponId) {
+  /** Host: pay for the two spells (what is affordable) and respawn the wizard. */
+  private applyWeaponChoice(wormId: string, weaponId: WeaponId, secondaryId: WeaponId = DEFAULT_SECONDARY) {
     const w = this.worms.find(worm => worm.id === wormId);
     if (!w || w.isAlive() || this.phase !== 'playing') return;
-    const def = WEAPON_REGISTRY[weaponId];
-    if (def && (this.rules.freeSpells || w.money >= def.price)) {
-      if (!this.rules.freeSpells) w.money -= def.price;
-      w.setWeapon(weaponId);
-    } else {
-      w.setWeapon(DEFAULT_WEAPON);
-    }
+    const pick = (id: WeaponId, slot: 'primary' | 'secondary', fallback: WeaponId): WeaponId => {
+      const def = WEAPON_REGISTRY[id];
+      if (!def || def.slot !== slot) return fallback;
+      if (this.rules.freeSpells) return id;
+      if (w.money < def.price) return fallback;
+      w.money -= def.price;
+      return id;
+    };
+    w.setWeapon(pick(weaponId, 'primary', DEFAULT_WEAPON));
+    w.setWeapon(pick(secondaryId, 'secondary', DEFAULT_SECONDARY));
     const others = this.worms.filter(o => o !== w && o.isAlive());
     const spawn = this.terrain.findSpawnPoint(others);
     w.spawn(spawn.x, spawn.y);
@@ -423,7 +426,7 @@ export class Game implements ProjectileWorld {
     const local = this.getLocalWorm();
     const isTeams = winnerTeam >= 0;
     const result: MatchResult = {
-      winnerName: isTeams ? `Équipe ${CONFIG.TEAM_NAMES[winnerTeam]}` : (winner?.name ?? '?'),
+      winnerName: isTeams ? `${CONFIG.TEAM_NAMES[winnerTeam]} team` : (winner?.name ?? '?'),
       winnerTeam,
       isLocalWinner: isTeams ? !!local && this.teamOf(local.id) === winnerTeam : !!local && local === winner,
       standings: this.getStandings()
@@ -478,7 +481,7 @@ export class Game implements ProjectileWorld {
         break;
       }
       case 'SELECT_WEAPON':
-        this.applyWeaponChoice(fromId, msg.weaponId);
+        this.applyWeaponChoice(fromId, msg.weaponId, msg.secondaryId);
         break;
       case 'RESYNC': {
         // A client's terrain drifted: send it ours (taken between two ticks, after the last STATE)
@@ -501,7 +504,7 @@ export class Game implements ProjectileWorld {
       if (this.players.length >= CONFIG.MAX_PLAYERS) return;
       const used = new Set(this.players.map(p => p.color));
       const color = CONFIG.PLAYER_COLORS.find(c => !used.has(c)) ?? CONFIG.PLAYER_COLORS[0];
-      const name = (rawName || '').trim().slice(0, 16) || `Sorcier ${this.players.length + 1}`;
+      const name = (rawName || '').trim().slice(0, 16) || `Wizard ${this.players.length + 1}`;
       player = { id: peerId, name, color, isHost: false };
       this.players.push(player);
       if (this.modifiers.gameMode === 'teams') this.assignMissingTeams();
@@ -749,14 +752,14 @@ export class Game implements ProjectileWorld {
     if (weapon.channel) {
       this.lightningTick(worm, weapon);
       this.castFX(worm, weapon, angle);
-      this.chaosSwap(worm);
+      this.chaosSwap(worm, weapon);
       return; // the arcs are drawn from the synced "channelling" flag, no event needed
     }
     if (weapon.shieldDuration) {
       worm.shieldTimer = weapon.shieldDuration;
       this.castFX(worm, weapon, angle);
       this.emit({ t: 'shot', id: worm.id, w: weapon.id });
-      this.chaosSwap(worm);
+      this.chaosSwap(worm, weapon);
       return;
     }
     const ox = worm.x + Math.cos(angle) * 9;
@@ -769,14 +772,16 @@ export class Game implements ProjectileWorld {
     }
     this.castFX(worm, weapon, angle);
     this.emit({ t: 'shot', id: worm.id, w: weapon.id });
-    this.chaosSwap(worm);
+    this.chaosSwap(worm, weapon);
   }
 
-  /** Sorts aléatoires: a new random spell after each cast (the cooldown stays) */
-  private chaosSwap(worm: Worm) {
+  /** Random Spells: the spell just cast is replaced by a random one of the same kind (the cooldown stays) */
+  private chaosSwap(worm: Worm, cast: WeaponDef) {
     if (!this.mut('chaos')) return;
-    const ids = Object.keys(WEAPON_REGISTRY) as WeaponId[];
-    worm.weapon = WEAPON_REGISTRY[ids[Math.floor(Math.random() * ids.length)]];
+    const ids = cast.slot === 'secondary' ? SECONDARY_IDS : PRIMARY_IDS;
+    const next = WEAPON_REGISTRY[ids[Math.floor(Math.random() * ids.length)]];
+    if (cast.slot === 'secondary') worm.weapon2 = next;
+    else worm.weapon = next;
   }
 
   // ── ProjectileWorld: small helpers ────────────────────────────────────────
@@ -1361,7 +1366,7 @@ export class Game implements ProjectileWorld {
   // ── Corpses ──────────────────────────────────────────────────────────────
 
   private addCorpse(w: Worm) {
-    this.texts.add(w.x, w.y - 40, 'K.O. !', '#ff5a4a', 10, 1300);
+    this.texts.add(w.x, w.y - 40, 'K.O.!', '#ff5a4a', 10, 1300);
     if (w.id === this.localId) this.cameraFx.addTrauma(0.6);
     this.particles.spawnGibs(w.x, w.y - 3);
     this.corpses.push({ x: w.x, y: w.y, vx: w.vx * 0.5, vy: Math.min(0, w.vy), facing: w.facing, color: w.color, born: performance.now() });
@@ -1482,7 +1487,7 @@ export class Game implements ProjectileWorld {
     const me = this.getLocalWorm();
     if (me) {
       if (this.lastLocalMoney >= 0 && me.money > this.lastLocalMoney && me.isAlive()) {
-        this.texts.add(me.x, me.y - 30, `+${me.money - this.lastLocalMoney} or`, '#ffd34d', 6.5, 1100);
+        this.texts.add(me.x, me.y - 30, `+${me.money - this.lastLocalMoney} gold`, '#ffd34d', 6.5, 1100);
       }
       this.lastLocalMoney = me.money;
     }
@@ -1504,6 +1509,7 @@ export class Game implements ProjectileWorld {
       money: w.money,
       aim: r2(w.aimAngle),
       weapon: w.weapon.id,
+      w2: w.weapon2.id,
       frozen: w.freezeTimer,
       shield: w.shieldTimer,
       burn: w.burnTimer,
@@ -1716,6 +1722,10 @@ export class Game implements ProjectileWorld {
       if (respawned || worm.weapon.id !== ws.weapon) {
         if (!isLocal || respawned) worm.setWeapon(ws.weapon);
         else if (this.mut('chaos')) worm.weapon = WEAPON_REGISTRY[ws.weapon] ?? worm.weapon; // random spells
+      }
+      if (ws.w2 && (respawned || worm.weapon2.id !== ws.w2)) {
+        if (!isLocal || respawned) worm.setWeapon(ws.w2);
+        else if (this.mut('chaos')) worm.weapon2 = WEAPON_REGISTRY[ws.w2] ?? worm.weapon2;
       }
       if (respawned) worm.waitingForShop = false;
 

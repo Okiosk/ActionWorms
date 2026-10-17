@@ -55,7 +55,7 @@ export const CONFIG = {
   ],
 
   TEAM_COLORS: ['#ff5566', '#4499ff'],
-  TEAM_NAMES: ['Rouge', 'Bleu'],
+  TEAM_NAMES: ['Red', 'Blue'],
 
   COLORS: {
     SKY: '#160d08',

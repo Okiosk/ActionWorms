@@ -1,22 +1,27 @@
-import { WEAPON_REGISTRY, ALL_WEAPON_IDS, DEFAULT_WEAPON, MONEY_KILL, MONEY_DEATH } from '../weapons/WeaponRegistry';
-import { WeaponId } from '../weapons/WeaponDef';
+import { WEAPON_REGISTRY, PRIMARY_IDS, SECONDARY_IDS, DEFAULT_WEAPON, DEFAULT_SECONDARY, MONEY_KILL, MONEY_DEATH } from '../weapons/WeaponRegistry';
+import { SpellSlot, WeaponId } from '../weapons/WeaponDef';
 import { Worm } from '../engine/Worm';
 import { spellIconStyle } from '../engine/Sprites';
 
-const SPELLS = [...ALL_WEAPON_IDS].sort((a, b) => WEAPON_REGISTRY[a].price - WEAPON_REGISTRY[b].price);
+const byPrice = (ids: WeaponId[]) => [...ids].sort((a, b) => WEAPON_REGISTRY[a].price - WEAPON_REGISTRY[b].price);
+const PRIMARIES = byPrice(PRIMARY_IDS);
+const SECONDARIES = byPrice(SECONDARY_IDS);
 
 /**
- * Grimoire: pick a spell before each (re)spawn. The last spell is pre-selected,
- * so respawning is a single click / Enter.
+ * Grimoire: before each (re)spawn, pick a primary spell (left click, the ones that kill)
+ * and a secondary spell (right click, utility). The last choices are pre-selected, so
+ * respawning is a single click / Enter.
  */
 export class ShopUI {
   private el: HTMLElement;
   private worm: Worm | null = null;
-  private selected: WeaponId = DEFAULT_WEAPON;
-  private lastChoice: WeaponId = DEFAULT_WEAPON;
-  private onChoose: ((id: WeaponId) => void) | null = null;
+  private selected: Record<SpellSlot, WeaponId> = { primary: DEFAULT_WEAPON, secondary: DEFAULT_SECONDARY };
+  private lastChoice: Record<SpellSlot, WeaponId> = { primary: DEFAULT_WEAPON, secondary: DEFAULT_SECONDARY };
+  /** Spell shown in the detail bar (the last one clicked) */
+  private focus: WeaponId = DEFAULT_WEAPON;
+  private onChoose: ((primary: WeaponId, secondary: WeaponId) => void) | null = null;
   private visible = false;
-  /** Grimoire ouvert mutator: everything is free */
+  /** Open Grimoire mutator: everything is free */
   private free = false;
 
   constructor(container: HTMLElement) {
@@ -33,11 +38,17 @@ export class ShopUI {
     });
   }
 
-  public show(worm: Worm, onChoose: (id: WeaponId) => void, free = false) {
+  public show(worm: Worm, onChoose: (primary: WeaponId, secondary: WeaponId) => void, free = false) {
     this.worm = worm;
     this.free = free;
     this.onChoose = onChoose;
-    this.selected = this.canAfford(this.lastChoice) ? this.lastChoice : DEFAULT_WEAPON;
+    this.selected = { ...this.lastChoice };
+    // Keep the last pair if it is still affordable, otherwise fall back to the free spells
+    if (this.total() > this.money()) {
+      if (this.price(this.selected.primary) <= this.money()) this.selected.secondary = DEFAULT_SECONDARY;
+      else this.selected = { primary: DEFAULT_WEAPON, secondary: DEFAULT_SECONDARY };
+    }
+    this.focus = this.selected.primary;
     this.visible = true;
     this.el.classList.add('open');
     this.render();
@@ -53,55 +64,101 @@ export class ShopUI {
     return this.visible;
   }
 
+  private money(): number {
+    return this.free ? Infinity : this.worm?.money ?? 0;
+  }
+
+  private price(id: WeaponId): number {
+    return this.free ? 0 : WEAPON_REGISTRY[id].price;
+  }
+
+  private total(): number {
+    return this.price(this.selected.primary) + this.price(this.selected.secondary);
+  }
+
   private canAfford(id: WeaponId): boolean {
-    return !!this.worm && (this.free || this.worm.money >= WEAPON_REGISTRY[id].price);
+    return !!this.worm && this.price(id) <= this.money();
+  }
+
+  /** Picks a spell for its slot; if the pair is now too expensive, the other slot goes back to its free spell */
+  private pick(id: WeaponId) {
+    if (!this.canAfford(id)) return;
+    const slot = WEAPON_REGISTRY[id].slot;
+    const other: SpellSlot = slot === 'primary' ? 'secondary' : 'primary';
+    this.selected[slot] = id;
+    if (this.total() > this.money()) this.selected[other] = other === 'primary' ? DEFAULT_WEAPON : DEFAULT_SECONDARY;
+    this.focus = id;
+  }
+
+  private cards(ids: WeaponId[]): string {
+    return ids.map(id => {
+      const d = WEAPON_REGISTRY[id];
+      const sel = this.selected[d.slot] === id;
+      const cls = [sel ? 'selected sel-corners' : '', !this.canAfford(id) ? 'locked' : ''].join(' ');
+      const free = d.price === 0 || this.free;
+      return `
+        <button class="spell ${cls}" data-id="${id}" style="--spell-color:${d.elementColor}">
+          <span class="sicon" style="${spellIconStyle(id)}" aria-hidden="true"></span>
+          <span class="sname">${d.name}</span>
+          <span class="price ${free ? 'free' : ''}">${free ? 'Free' : `<span class="ico ico-gold"></span>${d.price}`}</span>
+        </button>`;
+    }).join('');
   }
 
   private render() {
     if (!this.worm) return;
+    const sel = WEAPON_REGISTRY[this.focus];
     const money = this.worm.money;
-    const sel = WEAPON_REGISTRY[this.selected];
+    const total = this.total();
+    const stats = [
+      sel.spellSchool,
+      sel.damage > 0 ? `Damage ${sel.damage}${sel.pelletCount ? ` × ${sel.pelletCount}` : ''}` : 'No damage',
+      sel.channel ? 'Continuous (hold)' : `Cooldown ${(sel.cooldown / 60).toFixed(1)} s`
+    ].join(' · ');
+    const body = this.el.querySelector('.shop-body');
+    const scroll = body ? body.scrollTop : 0;
 
     this.el.innerHTML = `
       <div class="shop">
         <div class="shop-head">
-          <h2>Choisis ton sort</h2>
-          <span class="money"><span class="ico ico-gold"></span>${this.free ? 'Grimoire ouvert' : `${money} or`}</span>
+          <h2>Pick your spells</h2>
+          <span class="money"><span class="ico ico-gold"></span>${this.free ? 'Open Grimoire' : `${money} gold`}</span>
         </div>
-        <div class="spell-grid">
-          ${SPELLS.map(id => {
-            const d = WEAPON_REGISTRY[id];
-            const cls = [id === this.selected ? 'selected sel-corners' : '', !this.canAfford(id) ? 'locked' : ''].join(' ');
-            return `
-              <button class="spell ${cls}" data-id="${id}" style="--spell-color:${d.elementColor}">
-                <span class="sicon" style="${spellIconStyle(id)}" aria-hidden="true"></span>
-                <span class="sname">${d.name}</span>
-                <span class="price ${d.price === 0 || this.free ? 'free' : ''}">${d.price === 0 || this.free ? 'Gratuit' : `<span class="ico ico-gold"></span>${d.price} or`}</span>
-              </button>`;
-          }).join('')}
+        <div class="shop-body">
+          <div class="slot-title"><span class="mouse-key">LMB</span>Primary spell <small>deals the damage</small></div>
+          <div class="spell-grid">${this.cards(PRIMARIES)}</div>
+          <div class="slot-title"><span class="mouse-key">RMB</span>Secondary spell <small>utility, control, movement</small></div>
+          <div class="spell-grid">${this.cards(SECONDARIES)}</div>
         </div>
         <div class="spell-detail">
           <span class="sicon big" style="${spellIconStyle(sel.id)}" aria-hidden="true"></span>
           <div class="txt">
             <b>${sel.name}</b>
-            ${sel.description}
-            <div class="stats">${sel.spellSchool}${sel.damage > 0 ? ` · Dégâts ${sel.damage}${sel.pelletCount ? ` × ${sel.pelletCount}` : ''}` : ''} · ${sel.channel ? 'Continu (maintenir)' : `Délai ${(sel.cooldown / 60).toFixed(1).replace('.', ',')} s`}</div>
+            <div class="stats">${sel.slot === 'primary' ? 'Primary' : 'Secondary'} · ${stats}</div>
+            <div class="loadout">
+              <span class="sicon small" style="${spellIconStyle(this.selected.primary)}"></span>${WEAPON_REGISTRY[this.selected.primary].name}
+              <span class="plus">+</span>
+              <span class="sicon small" style="${spellIconStyle(this.selected.secondary)}"></span>${WEAPON_REGISTRY[this.selected.secondary].name}
+              <span class="cost">${this.free || total === 0 ? 'Free' : `<span class="ico ico-gold"></span>${total}`}</span>
+            </div>
           </div>
-          <button class="btn btn-primary btn-big" id="shop-go"><span class="ico ico-play"></span>Entrer dans l'arène</button>
+          <button class="btn btn-primary btn-big" id="shop-go"><span class="ico ico-play"></span>Enter the arena</button>
         </div>
-        <div class="hint">Double-clic ou <kbd>Entrée</kbd> pour valider · +${MONEY_KILL} or par sorcier vaincu, +${MONEY_DEATH} or par mort</div>
+        <div class="hint">Double-click or <kbd>Enter</kbd> to confirm · +${MONEY_KILL} gold per wizard defeated, +${MONEY_DEATH} gold per death</div>
       </div>`;
+    const newBody = this.el.querySelector('.shop-body');
+    if (newBody) newBody.scrollTop = scroll;
 
     this.el.querySelectorAll<HTMLElement>('.spell').forEach(btn => {
       const id = btn.dataset.id as WeaponId;
       btn.addEventListener('click', () => {
         if (!this.canAfford(id)) return;
-        this.selected = id;
+        this.pick(id);
         this.render();
       });
       btn.addEventListener('dblclick', () => {
         if (!this.canAfford(id)) return;
-        this.selected = id;
+        this.pick(id);
         this.confirm();
       });
     });
@@ -110,10 +167,11 @@ export class ShopUI {
 
   private confirm() {
     if (!this.worm || !this.onChoose) return;
-    const id = this.canAfford(this.selected) ? this.selected : DEFAULT_WEAPON;
-    this.lastChoice = id;
+    if (this.total() > this.money()) this.selected = { primary: DEFAULT_WEAPON, secondary: DEFAULT_SECONDARY };
+    this.lastChoice = { ...this.selected };
     const cb = this.onChoose;
+    const { primary, secondary } = this.selected;
     this.hide();
-    cb(id);
+    cb(primary, secondary);
   }
 }

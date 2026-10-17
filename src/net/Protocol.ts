@@ -48,7 +48,8 @@ export interface WormNetState {
   score: number;
   money: number;
   aim: number;
-  weapon: WeaponId;
+  weapon: WeaponId;   // primary spell
+  w2: WeaponId;       // secondary spell
   frozen: number;
   shield: number;
   burn: number;
@@ -107,7 +108,7 @@ export type NetMessage =
       awake?: Uint8Array;   // …with the flowing materials' awake chunks…
       ft?: number;          // …and the tick of the automaton it was taken at
     }
-  | { type: 'SELECT_WEAPON'; weaponId: WeaponId }
+  | { type: 'SELECT_WEAPON'; weaponId: WeaponId; secondaryId?: WeaponId }
   | { type: 'INPUT'; seq: number; input: WormInput }
   | {
       type: 'STATE'; worms: WormNetState[]; projectiles: ProjectileNetState[]; events: NetEvent[]; teamScores: number[]; wind?: number;
