@@ -45,6 +45,9 @@ const SIDE = 4.6;
 const JUMP_TAP = 0.75;
 const JUMP_HOLD_TICKS = 15;
 const JUMP_HOLD_LIFT = 0.86;
+/** Forgiving platformer timing: jump shortly after leaving a ledge or just before landing */
+const COYOTE_TICKS = 6;
+const JUMP_BUFFER_TICKS = 6;
 
 /** Height of the painted wizard in world pixels, and where his feet are below the centre */
 export const WIZARD_HEIGHT = 20;
@@ -74,6 +77,10 @@ export class Worm {
   public portalCooldown = 0;
   /** Variable jump: ticks during which holding the jump key keeps pushing (synced) */
   public jumpHold = 0;
+  /** Coyote time: ticks left to still jump after stepping off a ledge (synced) */
+  public coyoteTimer = 0;
+  /** Jump buffer: ticks left to fire a queued jump upon landing (synced) */
+  public jumpBuffer = 0;
   /** Standing on the ceiling of a gravity anomaly */
   public upsideDown = false;
   public maxHealth: number = 100;
@@ -103,6 +110,7 @@ export class Worm {
 
   public rope: NinjaRope = new NinjaRope();
   private ropeHeld: boolean = false;
+  private jumpHeld: boolean = false;
   // Animation state (rendering only, in ms)
   private castAt = -1e9;
   private hurtAt = -1e9;
@@ -161,6 +169,9 @@ export class Worm {
     this.channelTimer = 0;
     this.channelCasts = 0;
     this.portalCooldown = 0;
+    this.jumpHold = 0;
+    this.coyoteTimer = 0;
+    this.jumpBuffer = 0;
     this.waitingForShop = false;
     this.rope.release();
     this.shotCooldown = 0;
@@ -266,6 +277,8 @@ export class Worm {
     // Frozen: no control at all, just fall and slide to a stop
     if (this.freezeTimer > 0) {
       this.freezeTimer--;
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
       if (fx && this.freezeTimer % 10 === 0) {
         fx.particles.spawn(this.x, this.y, (Math.random() - 0.5) * 0.5, -0.5, 'spark', '#aaddff', 2, 20);
       }
@@ -273,6 +286,7 @@ export class Worm {
       this.vx *= this.grounded ? 0.85 : 0.99;
       this.resolvePhysics(terrain);
       this.ropeHeld = input.rope;
+      this.jumpHeld = input.jump;
       return;
     }
 
@@ -287,8 +301,11 @@ export class Worm {
     // Bubble: floats up slowly, barely steerable, pops against the ceiling
     if (this.bubbleTimer > 0) {
       this.bubbleTimer--;
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
       if (this.rope.state !== 'idle') this.rope.release();
       this.ropeHeld = input.rope;
+      this.jumpHeld = input.jump;
       const drift = (input.left ? -1 : 0) + (input.right ? 1 : 0);
       this.vx = (this.vx + drift * 0.03) * 0.97;
       this.vy = Math.max(-0.7, Math.min(this.vy * 0.95, 1) - 0.045);
@@ -298,17 +315,38 @@ export class Worm {
       return;
     }
     const sheep = this.sheepTimer > 0;
+    const speedMod = this.rules.wormSpeed;
+    const jumpPressed = input.jump && !this.jumpHeld;
+    this.jumpHeld = input.jump;
 
-    // Rope: fires on press (pressing again while attached re-fires), releases on button up
+    // Coyote time & jump buffer
+    if (this.grounded) this.coyoteTimer = COYOTE_TICKS;
+    else if (this.coyoteTimer > 0) this.coyoteTimer--;
+    if (jumpPressed) this.jumpBuffer = JUMP_BUFFER_TICKS;
+    else if (this.jumpBuffer > 0) this.jumpBuffer--;
+
+    // Rope: fires on press, releases on button up (with a slingshot boost when swinging fast!)
+    const wasAttached = this.rope.isAttached();
     if (input.rope && !this.ropeHeld && !sheep) {
       this.rope.shoot(this.x, this.y, this.aimAngle, playSounds);
     } else if (!input.rope && this.rope.state !== 'idle') {
       this.rope.release();
+      if (wasAttached) this.applySlingshotBoost(jumpDir, speedMod, fx);
     }
     this.ropeHeld = input.rope;
 
+    // Space (jump without up) while swinging launches you off the rope with a crisp upward hop
+    if (this.rope.isAttached() && jumpPressed && !input.up) {
+      this.rope.release();
+      this.vx *= 1.1;
+      this.vy = Math.min(this.vy * jumpDir, 0) * jumpDir + jumpDir * CONFIG.WORM_JUMP_FORCE * 0.85 * this.rules.jump;
+      this.jumpHold = Math.floor(JUMP_HOLD_TICKS * 0.65);
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
+      this.applySlingshotBoost(jumpDir, speedMod, fx, true);
+    }
+
     const attached = this.rope.isAttached();
-    const speedMod = this.rules.wormSpeed;
     const walk = CONFIG.WORM_WALK_SPEED * speedMod * (sheep ? 1.35 : 1);
     // Drunk: left and right are swapped
     const moveDir = ((input.left ? -1 : 0) + (input.right ? 1 : 0)) * (this.drunkTimer > 0 ? -1 : 1);
@@ -317,6 +355,8 @@ export class Worm {
     if (groundMat === CONFIG.MAT_BOUNCE && !attached && this.vy >= 0) {
       this.vy = -(input.jump ? CONFIG.BOUNCE_JUMP_FORCE : CONFIG.BOUNCE_FORCE);
       this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
     }
 
     this.applyGravity(g);
@@ -363,10 +403,14 @@ export class Worm {
       else if (moveDir === 0) this.vx *= 0.96;
     }
 
-    // Variable jump: a tap is a small hop, holding the key keeps pushing for a higher jump
-    if (input.jump && this.grounded && !attached) {
+    // Variable jump with coyote time & jump buffer
+    const canJump = (this.grounded || this.coyoteTimer > 0) && !attached && !inFluid;
+    const wantsJump = this.jumpBuffer > 0 || (input.jump && this.grounded);
+    if (wantsJump && canJump) {
       this.vy = jumpDir * CONFIG.WORM_JUMP_FORCE * JUMP_TAP * this.rules.jump * (sheep ? 1.3 : 1);
       this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBuffer = 0;
       this.jumpHold = JUMP_HOLD_TICKS;
     } else if (this.jumpHold > 0) {
       if (input.jump && !attached && !inFluid && this.vy * jumpDir > 0) {
@@ -377,10 +421,39 @@ export class Worm {
       }
     }
 
-    this.rope.update(this.x, this.y, terrain, attached && (input.up || input.jump), attached && input.down, playSounds);
+    const latched = this.rope.update(this.x, this.y, terrain, attached && input.up, attached && input.down, playSounds);
+    if (latched && fx) {
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.6 + Math.random() * 1.4;
+        fx.particles.spawn(this.rope.hookX, this.rope.hookY, Math.cos(a) * sp, Math.sin(a) * sp, 'spark', i % 2 ? '#ffdd44' : '#7fe8ff', 1, 14);
+      }
+    }
     if (this.rope.isAttached()) this.applyRopeVelocityConstraint();
 
     this.resolvePhysics(terrain);
+  }
+
+  /** Slingshot impulse when releasing the rope mid-swing (plus wind trail particles). */
+  private applySlingshotBoost(jumpDir: number, speedMod: number, fx: WormFx | null, fromJump = false) {
+    const spd = Math.hypot(this.vx, this.vy);
+    if (!fromJump) {
+      if (spd < 1.8) return;
+      const cap = CONFIG.ROPE_MAX_SWING_SPEED * 1.15 * speedMod;
+      const boost = Math.min(1.14, cap / Math.max(0.01, spd));
+      this.vx *= boost;
+      this.vy *= boost;
+      if (this.vy * jumpDir > -0.8) this.vy += jumpDir * 0.45;
+    }
+    if (fx) {
+      for (let i = 0; i < 5; i++) {
+        fx.particles.spawn(
+          this.x + (Math.random() - 0.5) * 6, this.y + (Math.random() - 0.5) * 6,
+          -this.vx * 0.25 + (Math.random() - 0.5) * 0.5, -this.vy * 0.25 + (Math.random() - 0.5) * 0.5,
+          'smoke', '#cceeff', 3.5 + Math.random() * 2, 16
+        );
+      }
+    }
   }
 
   /** Material the wizard stands on (centre first, then the feet corners). */
@@ -394,9 +467,13 @@ export class Worm {
     return CONFIG.MAT_AIR;
   }
 
-  /** Overrides the "rope button held" memory (used when re-syncing with the host). */
+  /** Overrides the held-button memory (used when re-syncing with the host). */
   public setRopeHeld(held: boolean) {
     this.ropeHeld = held;
+  }
+
+  public setJumpHeld(held: boolean) {
+    this.jumpHeld = held;
   }
 
   private applyGravity(g: number) {
@@ -432,7 +509,7 @@ export class Worm {
     }
   }
 
-  /** A cast, then a short cooldown (one per slot). A sheep cannot cast. */
+  /** A cast, then a short cooldown (one per slot). Heavy spells kick the wizard back. */
   private attemptFire(onShoot: (worm: Worm, weapon: WeaponDef, angle: number) => void, secondary: boolean) {
     if (this.sheepTimer > 0) return;
     const weapon = secondary ? this.weapon2 : this.weapon;
@@ -440,6 +517,15 @@ export class Worm {
     const cd = Math.max(1, Math.round(weapon.cooldown * this.rules.cooldownScale));
     if (secondary) this.shotCooldown2 = cd;
     else this.shotCooldown = cd;
+    // Physical recoil on heavy spells (stronger mid-air for recoil jumps / aerial control)
+    if (!weapon.channel && !weapon.shieldDuration && !weapon.tornado && !weapon.decoy && weapon.id !== 'flamer') {
+      const baseRecoil = Math.min(2.1, weapon.damage / 36 + (weapon.piercing ? 0.9 : 0) + (weapon.vortex ? 0.45 : 0));
+      if (baseRecoil >= 0.7) {
+        const push = baseRecoil * (this.grounded ? 0.35 : 1.0);
+        this.vx -= Math.cos(this.aimAngle) * push;
+        this.vy -= Math.sin(this.aimAngle) * push;
+      }
+    }
     onShoot(this, weapon, this.aimAngle);
   }
 

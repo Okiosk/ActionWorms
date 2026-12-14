@@ -968,9 +968,16 @@ export class Terrain {
     }
   }
 
-  /** Background, ground and rock — drawn under the wizards. */
-  public draw(ctx: CanvasRenderingContext2D) {
-    ctx.drawImage(this.bgCanvas, 0, 0, this.width, this.height);
+  /** Background (with optional parallax camera position), ground and rock — drawn under the wizards. */
+  public draw(ctx: CanvasRenderingContext2D, camX = this.width / 2, camY = this.height / 2) {
+    const bgCamX = this.width / 2 + (camX - this.width / 2) * 0.35;
+    const bgCamY = this.height / 2 + (camY - this.height / 2) * 0.35;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, this.width, this.height);
+    ctx.clip();
+    ctx.drawImage(this.bgCanvas, camX - bgCamX, camY - bgCamY, this.width, this.height);
+    ctx.restore();
     ctx.drawImage(this.groundCanvas, 0, 0);
     ctx.drawImage(this.rockCanvas, 0, 0);
     ctx.drawImage(this.stainCanvas, 0, 0);

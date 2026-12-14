@@ -125,8 +125,10 @@ void main() {
     return;
   }
 
-  // ── Background + solids ──
-  vec3 bg = texture(uBg, uv).rgb;
+  // ── Background (with subtle 0.35× camera parallax) + solids ──
+  vec2 bgCam = mix(uWorld * 0.5, uCam, 0.35);
+  vec2 bgUv = clamp(((screen - uView * 0.5) / uZoom + bgCam) / uWorld, 0.0, 1.0);
+  vec3 bg = texture(uBg, bgUv).rgb;
   if (outside) { outColor = vec4(bg * 0.4, 1.0); return; }
 
   vec4 m0 = clamp(smoothMask(uMask0, uv), 0.0, 1.0);

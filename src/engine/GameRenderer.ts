@@ -8,6 +8,7 @@ import { CameraFx, FloatingTexts, ScreenFlash } from './Juice';
 import { computeLightning, drawLightning } from './ForceLightning';
 import { Projectile } from './Projectile';
 import { ParticleManager } from './Particles';
+import { BiomeAtmosphere } from './BiomeAtmosphere';
 import { sound } from './SoundEffects';
 import { LobbyPlayerInfo, MatchModifiers } from '../net/Protocol';
 import { has } from './Mutators';
@@ -55,6 +56,8 @@ export interface RenderContext {
   localId: string;
   frame: number;
   lastTickTime: number;
+  finishFocus: { x: number; y: number } | null;
+  finishSlowMo: boolean;
   cameraFx: CameraFx;
   texts: FloatingTexts;
   screenFlash: ScreenFlash;
@@ -77,12 +80,15 @@ export class GameRenderer {
   public camX = CONFIG.MAP_WIDTH / 2;
   public camY = CONFIG.MAP_HEIGHT / 2;
   public camZoom = 3.5;
+  private baseZoom = 3.5;
+  private finishZoom = 1;
   private camFollowing = false;
 
   private lastRenderTime = 0;
   private lastFxTime = 0;
   private lastCrackle = 0;
   private wormFx: WormFxEvent[] = [];
+  private atmosphere = new BiomeAtmosphere();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -145,6 +151,8 @@ export class GameRenderer {
 
   public resetMatchView() {
     this.camFollowing = false;
+    this.finishZoom = 1;
+    this.camZoom = this.baseZoom;
     this.camX = CONFIG.MAP_WIDTH / 2;
     this.camY = CONFIG.MAP_HEIGHT / 2;
     this.wormFx.length = 0;
@@ -154,7 +162,8 @@ export class GameRenderer {
     this.canvas.width = window.innerWidth;
     this.canvas.height = window.innerHeight;
     // Show roughly the same slice of the world whatever the screen size
-    this.camZoom = Math.max(this.canvas.width / 560, this.canvas.height / 350);
+    this.baseZoom = Math.max(this.canvas.width / 560, this.canvas.height / 350);
+    this.camZoom = this.baseZoom * this.finishZoom;
   }
 
   public screenToWorld(screenX: number, screenY: number): { x: number; y: number } {
@@ -178,23 +187,35 @@ export class GameRenderer {
   private updateCamera(rc: RenderContext, now: number, alpha: number) {
     const dt = Math.min(100, now - (this.lastRenderTime || now));
     this.lastRenderTime = now;
-    const target = rc.getLocalWorm();
-    if (target && target.isAlive()) {
-      // Look a little ahead, where you aim
-      const tx = target.prevX + (target.x - target.prevX) * alpha + Math.cos(target.aimAngle) * 22;
-      const ty = target.prevY + (target.y - target.prevY) * alpha + Math.sin(target.aimAngle) * 14;
-      if (!this.camFollowing) {
-        this.camX = tx;
-        this.camY = ty;
-        this.camFollowing = true;
-      } else {
-        // Frame-rate independent smoothing
-        const k = 1 - Math.exp(-dt / 90);
-        this.camX += (tx - this.camX) * k;
-        this.camY += (ty - this.camY) * k;
-      }
+
+    // Smooth dramatic zoom-in on the winning K.O.
+    const zoomTarget = rc.finishFocus ? 1.38 : 1;
+    this.finishZoom += (zoomTarget - this.finishZoom) * (1 - Math.exp(-dt / 220));
+    this.camZoom = this.baseZoom * this.finishZoom;
+
+    if (rc.finishFocus) {
+      const k = 1 - Math.exp(-dt / 150);
+      this.camX += (rc.finishFocus.x - this.camX) * k;
+      this.camY += (rc.finishFocus.y - this.camY) * k;
     } else {
-      this.camFollowing = false;
+      const target = rc.getLocalWorm();
+      if (target && target.isAlive()) {
+        // Look a little ahead, where you aim
+        const tx = target.prevX + (target.x - target.prevX) * alpha + Math.cos(target.aimAngle) * 22;
+        const ty = target.prevY + (target.y - target.prevY) * alpha + Math.sin(target.aimAngle) * 14;
+        if (!this.camFollowing) {
+          this.camX = tx;
+          this.camY = ty;
+          this.camFollowing = true;
+        } else {
+          // Frame-rate independent smoothing
+          const k = 1 - Math.exp(-dt / 90);
+          this.camX += (tx - this.camX) * k;
+          this.camY += (ty - this.camY) * k;
+        }
+      } else {
+        this.camFollowing = false;
+      }
     }
 
     const halfW = this.canvas.width / (2 * this.camZoom);
@@ -243,8 +264,14 @@ export class GameRenderer {
     ctx.scale(this.camZoom, this.camZoom);
     ctx.translate(-this.camX + sx, -this.camY + sy);
 
-    if (!smooth) rc.terrain.draw(ctx);
+    if (!smooth) rc.terrain.draw(ctx, this.camX - sx, this.camY - sy);
     ctx.imageSmoothingEnabled = true; // painted sprites
+    const halfW = cw / (2 * this.camZoom);
+    const halfH = ch / (2 * this.camZoom);
+    this.atmosphere.draw(
+      ctx, rc.terrain.mapType, rc.terrain.width, rc.terrain.height,
+      this.camX - sx, this.camY - sy, halfW, halfH, now, dt, rc.finishSlowMo ? 0.25 : 1
+    );
     if (rc.modifiers.gameMode === 'koth') this.drawKothZone(ctx, rc);
     this.drawCorpses(ctx, rc.corpses, now);
     this.drawZones(ctx, rc.zones, now);

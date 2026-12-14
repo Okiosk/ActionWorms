@@ -48,6 +48,8 @@ type StateMessage = Extract<NetMessage, { type: 'STATE' }>;
 
 const HOST_TIMEOUT_MS = 8000;
 const RESYNC_RETRY_MS = 3000;
+/** Dramatic slow-motion finish duration in 60 Hz ticks (~1.33 s) before showing the victory screen */
+const FINISH_TICKS = 80;
 const PORTAL_RADIUS = 8;
 /** Explosion waiting to happen (powder chain reactions, martyrs) — host only */
 interface PendingBlast { x: number; y: number; r: number; damage: number; owner: string; delay: number; color: string }
@@ -82,6 +84,9 @@ export class Game implements ProjectileWorld {
   public players: LobbyPlayerInfo[] = [];
   public teamScores: number[] = [0, 0];
   public result: MatchResult | null = null;
+  /** Dramatic slow-mo countdown after the winning frag (0 = finished / inactive) */
+  private finishTimer = 0;
+  private finishFocus: { x: number; y: number } | null = null;
 
   // Inputs
   public localInput: WormInput = { ...EMPTY_INPUT };
@@ -289,6 +294,8 @@ export class Game implements ProjectileWorld {
   public returnToLobby() {
     if (this.role !== 'host') return;
     this.phase = 'lobby';
+    this.finishTimer = 0;
+    this.finishFocus = null;
     this.worms = [];
     this.projectiles = [];
     this.modifiers.mapSeed = randomSeed();
@@ -299,6 +306,8 @@ export class Game implements ProjectileWorld {
 
   public leave() {
     this.phase = 'menu';
+    this.finishTimer = 0;
+    this.finishFocus = null;
     this.worms = [];
     this.projectiles = [];
     this.players = [];
@@ -334,6 +343,8 @@ export class Game implements ProjectileWorld {
     this.remoteInputs.clear();
     this.teamScores = [0, 0];
     this.result = null;
+    this.finishTimer = 0;
+    this.finishFocus = null;
     this.renderer.resetMatchView();
     this.phase = 'playing';
     // Recolour the wizard sprites while the players are in the grimoire (no hitch at spawn)
@@ -379,14 +390,14 @@ export class Game implements ProjectileWorld {
     w.spawn(spawn.x, spawn.y);
   }
 
-  private endMatch(winner: Worm, winnerTeam: number) {
+  private endMatch(winner: Worm, winnerTeam: number, koX = winner.x, koY = winner.y) {
     if (this.phase !== 'playing') return;
     this.phase = 'over';
-    this.net.broadcast({ type: 'MATCH_OVER', winnerId: winner.id, winnerTeam });
-    this.showResult(winner, winnerTeam);
+    this.net.broadcast({ type: 'MATCH_OVER', winnerId: winner.id, winnerTeam, koX: Math.round(koX), koY: Math.round(koY) });
+    this.beginFinish(winner, winnerTeam, koX, koY);
   }
 
-  private showResult(winner: Worm | undefined, winnerTeam: number) {
+  private beginFinish(winner: Worm | undefined, winnerTeam: number, koX?: number, koY?: number) {
     const local = this.getLocalWorm();
     const isTeams = winnerTeam >= 0;
     const result: MatchResult = {
@@ -396,7 +407,13 @@ export class Game implements ProjectileWorld {
       standings: this.getStandings()
     };
     this.result = result;
-    this.onMatchOver?.(result);
+    this.finishTimer = FINISH_TICKS;
+    this.finishFocus = {
+      x: koX ?? winner?.x ?? this.terrain.width / 2,
+      y: koY ?? winner?.y ?? this.terrain.height / 2
+    };
+    this.cameraFx.addTrauma(0.5);
+    this.screenFlash.flash(0.35, '255, 220, 140');
   }
 
   public getStandings(): Worm[] {
@@ -540,10 +557,12 @@ export class Game implements ProjectileWorld {
       case 'MATCH_OVER':
         this.flushStates();
         this.phase = 'over';
-        this.showResult(this.worms.find(w => w.id === msg.winnerId), msg.winnerTeam);
+        this.beginFinish(this.worms.find(w => w.id === msg.winnerId), msg.winnerTeam, msg.koX, msg.koY);
         break;
       case 'RETURN_TO_LOBBY':
         this.phase = 'lobby';
+        this.finishTimer = 0;
+        this.finishFocus = null;
         this.worms = [];
         this.projectiles = [];
         this.onReturnToLobby?.();
@@ -561,6 +580,24 @@ export class Game implements ProjectileWorld {
 
   public update() {
     if (!this.isInMatch()) return;
+
+    // Dramatic slow-motion finish on the winning frag (0.25× speed for ~1.3 s)
+    if (this.phase === 'over') {
+      if (this.finishTimer > 0) {
+        this.finishTimer--;
+        if (this.finishTimer === 0 && this.result) this.onMatchOver?.(this.result);
+        if (this.finishTimer % 4 !== 0) return;
+      }
+      this.lastTickTime = performance.now();
+      this.frame++;
+      this.updateCorpses();
+      this.updateNumbers();
+      this.updateFields();
+      this.updateGas();
+      this.particles.update(this.terrain);
+      return;
+    }
+
     this.lastTickTime = performance.now();
     this.frame++;
 
@@ -1252,11 +1289,11 @@ export class Game implements ProjectileWorld {
       killer.money += MONEY_KILL;
       killer.frags++;
       if (this.modifiers.gameMode === 'ffa' && killer.frags >= this.modifiers.fragLimit) {
-        this.endMatch(killer, -1);
+        this.endMatch(killer, -1, victim.x, victim.y);
       } else if (this.modifiers.gameMode === 'teams') {
         const team = this.teamOf(killer.id);
         this.teamScores[team]++;
-        if (this.teamScores[team] >= this.modifiers.fragLimit) this.endMatch(killer, team);
+        if (this.teamScores[team] >= this.modifiers.fragLimit) this.endMatch(killer, team, victim.x, victim.y);
       }
     }
 
@@ -1510,6 +1547,8 @@ export class Game implements ProjectileWorld {
       ...(w.drunkTimer > 0 ? { dr: w.drunkTimer } : {}),
       ...(w.channelTimer > 0 ? { ch: 1 as const } : {}),
       ...(w.jumpHold > 0 ? { jh: w.jumpHold } : {}),
+      ...(w.coyoteTimer > 0 ? { cy: w.coyoteTimer } : {}),
+      ...(w.jumpBuffer > 0 ? { jb: w.jumpBuffer } : {}),
       ...(w.portalCooldown > 0 ? { pc: w.portalCooldown } : {}),
       rope: w.rope.state,
       hx: r1(w.rope.hookX),
@@ -1700,6 +1739,8 @@ export class Game implements ProjectileWorld {
       worm.bubbleTimer = ws.bu ?? 0;
       worm.drunkTimer = ws.dr ?? 0;
       worm.jumpHold = ws.jh ?? 0;
+      worm.coyoteTimer = ws.cy ?? 0;
+      worm.jumpBuffer = ws.jb ?? 0;
       if (!isLocal) worm.channelTimer = ws.ch ? 6 : 0;
 
       if (ws.hp <= 0) {
@@ -1739,7 +1780,7 @@ export class Game implements ProjectileWorld {
           worm.aimAngle = ws.aim;
           worm.facing = Math.cos(ws.aim) >= 0 ? 1 : -1;
         }
-        worm.rope.state = ws.rope;
+        worm.rope.syncVisualState(ws.rope);
         worm.rope.hookX = ws.hx;
         worm.rope.hookY = ws.hy;
         worm.rope.hookVx = ws.hvx ?? 0;
@@ -1798,13 +1839,16 @@ export class Game implements ProjectileWorld {
     worm.vy = ws.vy;
     worm.freezeTimer = ws.frozen;
     worm.portalCooldown = ws.pc ?? 0;
-    worm.rope.state = ws.rope;
+    worm.rope.syncVisualState(ws.rope);
     worm.rope.hookX = ws.hx;
     worm.rope.hookY = ws.hy;
     worm.rope.hookVx = ws.hvx ?? 0;
     worm.rope.hookVy = ws.hvy ?? 0;
     worm.rope.length = ws.rl;
-    if (acked) worm.setRopeHeld(acked.input.rope);
+    if (acked) {
+      worm.setRopeHeld(acked.input.rope);
+      worm.setJumpHeld(acked.input.jump);
+    }
 
     for (const h of this.inputHistory) {
       worm.update(h.input, this.terrain, null);
@@ -1841,6 +1885,8 @@ export class Game implements ProjectileWorld {
       localId: this.localId,
       frame: this.frame,
       lastTickTime: this.lastTickTime,
+      finishFocus: this.finishFocus,
+      finishSlowMo: this.finishTimer > 0,
       cameraFx: this.cameraFx,
       texts: this.texts,
       screenFlash: this.screenFlash,

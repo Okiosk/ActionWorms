@@ -143,7 +143,7 @@ export class LobbyUI {
           <span>Mouse</span><b>Aim</b>
           <span>Left click</span><b>Primary spell</b>
           <span>Right click</span><b>Secondary spell</b>
-          <span><kbd>Shift</kbd> / <kbd>E</kbd> (hold)</span><b>Grappling hook — <kbd>W</kbd>/<kbd>S</kbd> to climb up/down</b>
+          <span><kbd>Shift</kbd> / <kbd>E</kbd> (hold)</span><b>Grappling hook — <kbd>W</kbd>/<kbd>S</kbd> climb, <kbd>Space</kbd> jump off</b>
           <span><kbd>Esc</kbd></span><b>Menu</b>
         </div>
       </div>

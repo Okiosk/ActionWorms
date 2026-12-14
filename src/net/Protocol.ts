@@ -58,6 +58,8 @@ export interface WormNetState {
   dr?: number;
   ch?: 1;       // channelling the Mains Foudroyantes
   jh?: number;  // variable jump: ticks of thrust left while the key is held
+  cy?: number;  // coyote time ticks left
+  jb?: number;  // jump buffer ticks left
   pc?: number;  // portal cooldown ticks
   rope: RopeState;
   hx: number;
@@ -124,7 +126,7 @@ export type NetMessage =
     }
   | { type: 'RESYNC' }   // client → host: my terrain differs from yours
   | { type: 'TERRAIN'; terrain: Uint8Array; awake: Uint8Array; ft: number }   // host → client: here is mine
-  | { type: 'MATCH_OVER'; winnerId: string; winnerTeam: number }
+  | { type: 'MATCH_OVER'; winnerId: string; winnerTeam: number; koX?: number; koY?: number }
   | { type: 'RETURN_TO_LOBBY' }
   | { type: 'PING'; time: number }
   | { type: 'PONG'; time: number };
