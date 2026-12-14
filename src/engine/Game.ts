@@ -1,16 +1,25 @@
 import { CONFIG } from '../config';
 import { Terrain } from './Terrain';
-import { TerrainGL } from './TerrainGL';
-import { Worm, WormInput, EMPTY_INPUT, WormFx, WIZARD_FOOT, WIZARD_HEIGHT, FROZEN_ROBE, WORM_FX } from './Worm';
-import { drawWizard, animFrames, prepareWizards, drawFx } from './Sprites';
+import { Worm, WormInput, EMPTY_INPUT, WormFx, WIZARD_FOOT, FROZEN_ROBE } from './Worm';
+import { prepareWizards } from './Sprites';
 import { GasCloud } from './GasCloud';
 import { has, rulesOf, Rules } from './Mutators';
 import { WORLD_ENV } from './Env';
 import { CameraFx, FloatingTexts, ScreenFlash, damageColor, hexToRgbString } from './Juice';
-import { computeLightning, drawLightning } from './ForceLightning';
+import { computeLightning } from './ForceLightning';
 import { Projectile, ProjectileWorld } from './Projectile';
 import { ParticleManager } from './Particles';
 import { sound } from './SoundEffects';
+import {
+  GameRenderer,
+  Corpse,
+  Portal,
+  GravityZone,
+  CORPSE_MS,
+  PORTAL_LIFE,
+  ZONE_LIFE,
+  ZONE_RADIUS
+} from './GameRenderer';
 import { WeaponDef, WeaponId } from '../weapons/WeaponDef';
 import { WEAPON_REGISTRY, DEFAULT_WEAPON, DEFAULT_SECONDARY, PRIMARY_IDS, SECONDARY_IDS, MONEY_KILL, MONEY_DEATH } from '../weapons/WeaponRegistry';
 import { NetworkManager } from '../net/NetworkManager';
@@ -38,18 +47,8 @@ export interface MatchResult {
 type StateMessage = Extract<NetMessage, { type: 'STATE' }>;
 
 const HOST_TIMEOUT_MS = 8000;
-/** How long a fallen wizard stays on the ground */
-const CORPSE_MS = 4000;
-
-interface Corpse { x: number; y: number; vx: number; vy: number; facing: number; color: string; born: number }
-/** Portails Jumeaux: each caster owns up to 2 linked portals */
-interface Portal { owner: string; x: number; y: number; age: number }
-const PORTAL_LIFE = 1500;
+const RESYNC_RETRY_MS = 3000;
 const PORTAL_RADIUS = 8;
-/** Anomalie gravitationnelle */
-interface GravityZone { x: number; y: number; age: number }
-const ZONE_LIFE = 360;
-const ZONE_RADIUS = 58;
 /** Explosion waiting to happen (powder chain reactions, martyrs) — host only */
 interface PendingBlast { x: number; y: number; r: number; damage: number; owner: string; delay: number; color: string }
 /** Rising lava: starts after 30 s, rises 4 px every 3 s, stops at 40 % of the map */
@@ -69,7 +68,7 @@ const randomSeed = () => Math.floor(Math.random() * 1_000_000) + 1;
  */
 export class Game implements ProjectileWorld {
   public canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private renderer: GameRenderer;
   public terrain = new Terrain();
   public particles = new ParticleManager();
   public worms: Worm[] = [];
@@ -92,8 +91,9 @@ export class Game implements ProjectileWorld {
   private pendingStates: StateMessage[] = [];
   /** Tick of the flowing materials (lockstep: +1 per host tick, carried by every STATE) */
   private fluidTick = 0;
-  /** Client: asked the host for its terrain, waiting for it */
+  /** Client: asked the host for its terrain, waiting for it (retries after RESYNC_RETRY_MS) */
   private resyncAsked = false;
+  private resyncAskedAt = 0;
   /** Host: last terrain snapshot sent to each client (rate limit) */
   private resyncSent = new Map<string, number>();
   private lastSizzle = 0;
@@ -102,10 +102,8 @@ export class Game implements ProjectileWorld {
   private pendingEvents: NetEvent[] = [];
   private acidTick = 0;
 
-  // Rendering
+  // Timing & visual effects
   private lastTickTime = 0;
-  private lastRenderTime = 0;
-  private lastFxTime = 0;
   private frame = 0;
   // Game feel (local, visual only)
   public readonly cameraFx = new CameraFx();
@@ -120,7 +118,6 @@ export class Game implements ProjectileWorld {
   private gasClouds: GasCloud[] = [];
   /** Curse state seen at the previous tick, to play the transformation effects once */
   private curseSeen = new Map<string, { sheep: boolean; bubble: boolean; drunk: boolean }>();
-  private lastCrackle = 0;
   private portals: Portal[] = [];
   private zones: GravityZone[] = [];
   private pendingBlasts: PendingBlast[] = [];
@@ -135,13 +132,6 @@ export class Game implements ProjectileWorld {
   public mut(id: Parameters<typeof has>[1]): boolean {
     return has(this.modifiers.mutators, id);
   }
-  /** Smooth WebGL terrain layers, stacked under and over the 2D canvas (null → pixel 2D renderer) */
-  private glSolid: TerrainGL | null = null;
-  private glLiquid: TerrainGL | null = null;
-  public camX = CONFIG.MAP_WIDTH / 2;
-  public camY = CONFIG.MAP_HEIGHT / 2;
-  public camZoom = 3.5;
-  private camFollowing = false;
 
   // UI callbacks
   public onLobbyUpdate?: () => void;
@@ -157,12 +147,9 @@ export class Game implements ProjectileWorld {
 
   constructor(canvas: HTMLCanvasElement, net: NetworkManager) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d')!;
     this.net = net;
-    this.resizeCanvas();
-    window.addEventListener('resize', () => this.resizeCanvas());
+    this.renderer = new GameRenderer(canvas);
     this.setupNetworkCallbacks();
-    this.setSmoothTerrain(Game.loadSmoothPreference());
     // Gravity anomalies reverse gravity inside them (for wizards, spells and particles)
     WORLD_ENV.gravityAt = (x, y) => {
       for (const z of this.zones) if ((x - z.x) ** 2 + (y - z.y) ** 2 < ZONE_RADIUS * ZONE_RADIUS) return -0.7;
@@ -171,57 +158,36 @@ export class Game implements ProjectileWorld {
   }
 
   // ════════════════════════════════════════════════════════════════════════
-  // Graphics: smooth (WebGL) or pixel (2D) terrain
+  // Graphics & camera facade (delegated to GameRenderer)
   // ════════════════════════════════════════════════════════════════════════
 
-  /** 'on' / 'off' forced by the player, or null = automatic (smooth when a GPU is available) */
-  private static loadSmoothPreference(): boolean | null {
-    try {
-      const v = localStorage.getItem('arcane_worms_smooth');
-      return v === null ? null : v === '1';
-    } catch {
-      return null;
-    }
-  }
-
   public get smoothTerrain(): boolean {
-    return !!this.glSolid?.ok && !!this.glLiquid?.ok;
+    return this.renderer.smoothTerrain;
   }
 
-  /**
-   * Turns the smooth renderer on/off. `null` = automatic: on only with a real GPU.
-   * Returns whether it is active.
-   */
-  public setSmoothTerrain(on: boolean | null): boolean {
-    const want = on !== false;
-    if (want && !this.glSolid) {
-      this.glSolid = TerrainGL.create('solid', on === true);
-      this.glLiquid = this.glSolid ? TerrainGL.create('liquid', on === true) : null;
-      if (this.glSolid && this.glLiquid) {
-        // Layers: [GL background + solids] < [2D wizards & spells] < [GL water & lava]
-        this.canvas.before(this.glSolid.canvas);
-        this.canvas.after(this.glLiquid.canvas);
-      } else {
-        this.glSolid = this.glLiquid = null;
-      }
-    }
-    const active = want && this.smoothTerrain;
-    for (const gl of [this.glSolid, this.glLiquid]) {
-      if (gl) gl.canvas.style.display = active ? '' : 'none';
-    }
-    this.canvas.classList.toggle('over-terrain', active);
-    if (on !== null) {
-      try {
-        localStorage.setItem('arcane_worms_smooth', on ? '1' : '0');
-      } catch {
-        // storage unavailable
-      }
-    }
-    this.smoothActive = active;
-    return active;
+  public get smoothActive(): boolean {
+    return this.renderer.smoothActive;
   }
-  /** Smooth renderer currently used */
-  public smoothActive = false;
+
+  public setSmoothTerrain(on: boolean | null): boolean {
+    return this.renderer.setSmoothTerrain(on);
+  }
+
+  public get camX(): number { return this.renderer.camX; }
+  public get camY(): number { return this.renderer.camY; }
+  public get camZoom(): number { return this.renderer.camZoom; }
+
+  public resizeCanvas() {
+    this.renderer.resizeCanvas();
+  }
+
+  public screenToWorld(screenX: number, screenY: number): { x: number; y: number } {
+    return this.renderer.screenToWorld(screenX, screenY);
+  }
+
+  public worldToScreen(worldX: number, worldY: number): { x: number; y: number } {
+    return this.renderer.worldToScreen(worldX, worldY);
+  }
 
   // ════════════════════════════════════════════════════════════════════════
   // Accessors
@@ -349,12 +315,12 @@ export class Game implements ProjectileWorld {
     this.cameraFx.reset();
     this.hpTrack.clear();
     this.lastLocalMoney = -1;
-    WORM_FX.length = 0;
     this.wind = 0;
     WORLD_ENV.wind = 0;
     this.matchTicks = 0;
     this.fluidTick = 0;
     this.resyncAsked = false;
+    this.resyncAskedAt = 0;
     this.resyncSent.clear();
     this.lavaLevel = this.terrain.height - 11;
     this.particles.clear();
@@ -368,9 +334,7 @@ export class Game implements ProjectileWorld {
     this.remoteInputs.clear();
     this.teamScores = [0, 0];
     this.result = null;
-    this.camFollowing = false;
-    this.camX = CONFIG.MAP_WIDTH / 2;
-    this.camY = CONFIG.MAP_HEIGHT / 2;
+    this.renderer.resetMatchView();
     this.phase = 'playing';
     // Recolour the wizard sprites while the players are in the grimoire (no hitch at spawn)
     setTimeout(() => prepareWizards([...this.players.map(p => p.color), FROZEN_ROBE]), 50);
@@ -472,11 +436,13 @@ export class Game implements ProjectileWorld {
         this.handleJoin(fromId, msg.name);
         break;
       case 'INPUT': {
+        if (this.phase !== 'playing') break;
         let entry = this.remoteInputs.get(fromId);
         if (!entry) {
           entry = { queue: [], last: { ...EMPTY_INPUT }, ack: 0 };
           this.remoteInputs.set(fromId, entry);
         }
+        if (entry.queue.length >= 16) entry.queue.shift();
         entry.queue.push({ seq: msg.seq, input: msg.input });
         break;
       }
@@ -512,8 +478,8 @@ export class Game implements ProjectileWorld {
 
     this.net.sendTo(peerId, { type: 'WELCOME', playerId: peerId, players: this.players, modifiers: this.modifiers });
 
-    // Joining a match in progress: send a snapshot of the (already blasted) terrain
-    if (isNew && this.isInMatch()) {
+    // Joining a match in progress (not on the game-over screen): send terrain + active fields
+    if (isNew && this.phase === 'playing') {
       this.worms.push(this.createWorm(player));
       this.net.sendTo(peerId, {
         type: 'START_MATCH',
@@ -521,7 +487,11 @@ export class Game implements ProjectileWorld {
         modifiers: this.modifiers,
         terrain: this.terrain.encodeMaterials(),
         awake: this.terrain.fluids.getAwake(),
-        ft: this.fluidTick
+        ft: this.fluidTick,
+        portals: this.portals.map(o => ({ o: o.owner, x: o.x, y: o.y, age: o.age })),
+        zones: this.zones.map(z => ({ x: z.x, y: z.y, age: z.age })),
+        gas: this.gasClouds.map(c => ({ x: c.x, y: c.y, o: c.ownerId, age: c.age })),
+        lavaY: this.lavaLevel
       });
     }
     this.emitLobby();
@@ -548,6 +518,10 @@ export class Game implements ProjectileWorld {
           this.terrain.loadMaterials(new Uint8Array(msg.terrain), msg.awake ? new Uint8Array(msg.awake) : undefined);
           this.fluidTick = msg.ft ?? 0;
         }
+        if (msg.portals) this.portals = msg.portals.map(o => ({ owner: o.o, x: o.x, y: o.y, age: o.age }));
+        if (msg.zones) this.zones = msg.zones.map(z => ({ x: z.x, y: z.y, age: z.age }));
+        if (msg.gas) this.gasClouds = msg.gas.map(c => new GasCloud(c.x, c.y, this.terrain, c.o, c.age));
+        if (msg.lavaY !== undefined) this.lavaLevel = msg.lavaY;
         this.worms = this.players.map(p => this.createWorm(p));
         this.onMatchStart?.();
         this.openLocalShop();
@@ -608,6 +582,7 @@ export class Game implements ProjectileWorld {
     this.updateNumbers();
     this.updateFields();
     this.updateGas();
+    this.updateChannelShock();
     this.curseEffects();
     this.particles.update(this.terrain);
   }
@@ -752,7 +727,12 @@ export class Game implements ProjectileWorld {
     if (weapon.channel) {
       this.lightningTick(worm, weapon);
       this.castFX(worm, weapon, angle);
-      this.chaosSwap(worm, weapon);
+      worm.channelCasts++;
+      // In Random Spells mode, let lightning channel for a short burst (~1 s) before swapping
+      if (worm.channelCasts >= 15) {
+        worm.channelCasts = 0;
+        this.chaosSwap(worm, weapon);
+      }
       return; // the arcs are drawn from the synced "channelling" flag, no event needed
     }
     if (weapon.shieldDuration) {
@@ -785,6 +765,12 @@ export class Game implements ProjectileWorld {
   }
 
   // ── ProjectileWorld: small helpers ────────────────────────────────────────
+
+  public isEnemyId(ownerId: string, targetId: string): boolean {
+    if (ownerId === targetId) return false;
+    if (this.modifiers.gameMode === 'teams') return this.teamOf(ownerId) !== this.teamOf(targetId);
+    return true;
+  }
 
   public hurt(w: Worm, dmg: number, ownerId: string) {
     this.damageWorm(w, dmg, 0, 0, ownerId, true);
@@ -863,7 +849,10 @@ export class Game implements ProjectileWorld {
     // Tornade: dissipates and flings everyone it was carrying
     if (weapon.tornado) {
       for (const w of this.worms) {
-        if (w.isAlive() && Math.abs(w.x - x) < 18 && w.y - y < 8 && w.y - y > -50) {
+        if (!w.isAlive()) continue;
+        if (w.id === p.ownerId && p.age < 35) continue;
+        if (w.id !== p.ownerId && !this.isEnemyId(p.ownerId, w.id)) continue;
+        if (Math.abs(w.x - x) < 18 && w.y - y < 8 && w.y - y > -50) {
           w.vx += (p.vx >= 0 ? 1 : -1) * 2.5;
           w.vy = Math.min(w.vy, -3.5);
         }
@@ -914,9 +903,10 @@ export class Game implements ProjectileWorld {
       return;
     }
 
-    // Curses (sheep, bubble, drunk): the wizard hit, or those right next to the impact
+    // Curses (sheep, bubble, drunk): enemies hit, or enemies right next to the impact
     if (weapon.status) {
-      const victims = directHit ? [directHit] : this.worms.filter(w => w.isAlive() && w.id !== p.ownerId && Math.hypot(w.x - x, w.y - y) < 20);
+      const candidates = directHit ? [directHit] : this.worms.filter(w => w.isAlive() && Math.hypot(w.x - x, w.y - y) < 20);
+      const victims = candidates.filter(w => w.isAlive() && this.isEnemyId(p.ownerId, w.id));
       for (const w of victims) {
         if (weapon.damage > 0) this.damageWorm(w, weapon.damage, 0, -0.5, p.ownerId, true);
         if (w.isAlive()) w.curse(weapon.status, weapon.statusDuration ?? 300);
@@ -1015,7 +1005,8 @@ export class Game implements ProjectileWorld {
         kx = p.vx / sp;
         ky = p.vy / sp;
       }
-      const dealt = this.damageWorm(w, Math.round(damage * falloff), kx * knockScale * falloff, ky * knockScale * falloff, ownerId);
+      const forceHotPotato = !!p?.weapon.hotPotato && w === directHit;
+      const dealt = this.damageWorm(w, Math.round(damage * falloff), kx * knockScale * falloff, ky * knockScale * falloff, ownerId, false, forceHotPotato);
       if (p) this.applyHitEffects(p, w, dealt);
     }
   }
@@ -1029,7 +1020,7 @@ export class Game implements ProjectileWorld {
       const ir = Math.round(r * 3);
       if (this.terrain.freezeWater(q(x), q(y), ir)) this.emit({ t: 'ice', x: q(x), y: q(y), r: ir });
       for (const w of this.worms) {
-        if (w.isAlive() && w.id !== p.ownerId && Math.hypot(w.x - x, w.y - y) <= r * 2.5) {
+        if (w.isAlive() && this.isEnemyId(p.ownerId, w.id) && Math.hypot(w.x - x, w.y - y) <= r * 2.5) {
           w.freeze(weapon.freezeDuration);
         }
       }
@@ -1118,11 +1109,11 @@ export class Game implements ProjectileWorld {
   }
 
   /** Wizards and spells going through a portal come out of its twin, same speed */
-  private portalStep(w: Worm) {
+  private portalStep(w: Worm, fx = true) {
     if (!w.isAlive() || w.portalCooldown > 0 || this.portals.length < 2) return;
     const exit = this.portalExit(w.x, w.y);
     if (!exit) return;
-    this.portalFX(w.x, w.y, exit);
+    if (fx) this.portalFX(w.x, w.y, exit);
     w.x = w.prevX = exit.x;
     w.y = w.prevY = exit.y;
     w.portalCooldown = 30;
@@ -1207,13 +1198,13 @@ export class Game implements ProjectileWorld {
   }
 
   /** Applies match rules (self damage, friendly fire, scale) and returns the damage dealt. */
-  private damageWorm(w: Worm, damage: number, kx: number, ky: number, attackerId: string, quiet = false): number {
+  private damageWorm(w: Worm, damage: number, kx: number, ky: number, attackerId: string, quiet = false, ignoreFriendlyRules = false): number {
     const mods = this.modifiers;
     const self = attackerId === w.id;
     let dmg = damage;
-    if (self && this.rules.noSelfDamage) dmg = 0;
+    if (!ignoreFriendlyRules && self && this.rules.noSelfDamage) dmg = 0;
     const environment = attackerId === 'acid' || attackerId === 'lava';
-    if (!self && !environment && mods.gameMode === 'teams' && this.teamOf(attackerId) === this.teamOf(w.id)) dmg = 0;
+    if (!ignoreFriendlyRules && !self && !environment && mods.gameMode === 'teams' && this.teamOf(attackerId) === this.teamOf(w.id)) dmg = 0;
     dmg = Math.round(dmg * mods.damageScale);
 
     w.takeDamage(dmg, kx, ky);
@@ -1288,8 +1279,20 @@ export class Game implements ProjectileWorld {
   }
 
   private isEnemyOf(caster: Worm) {
-    const teams = this.modifiers.gameMode === 'teams';
-    return (w: Worm) => !teams || this.teamOf(w.id) !== this.teamOf(caster.id);
+    return (w: Worm) => this.isEnemyId(caster.id, w.id);
+  }
+
+  /** Updates shockedAt visual timestamps during simulation (host and clients) so rendering stays pure. */
+  private updateChannelShock() {
+    const now = performance.now();
+    for (const w of this.worms) {
+      if (!w.isAlive() || w.channelTimer <= 0) continue;
+      const shape = computeLightning(w, this.worms, this.terrain, this.isEnemyOf(w));
+      for (const h of shape.hits) {
+        if (h.worm) h.worm.shockedAt = now;
+      }
+      if (shape.chain?.to.worm) shape.chain.to.worm.shockedAt = now;
+    }
   }
 
   /**
@@ -1392,17 +1395,6 @@ export class Game implements ProjectileWorld {
       }
       if (this.terrain.fluidAt(c.x, c.y)) c.vy *= 0.5;
     }
-  }
-
-  private drawCorpses(ctx: CanvasRenderingContext2D, now: number) {
-    for (const c of this.corpses) {
-      const t = now - c.born;
-      const frames = animFrames('die');
-      const frame = Math.min(frames - 1, Math.floor(t / 85));
-      ctx.globalAlpha = Math.max(0, Math.min(1, (CORPSE_MS - t) / 700));
-      drawWizard(ctx, c.color, 'die', frame, c.x, c.y + WIZARD_FOOT, c.facing, WIZARD_HEIGHT);
-    }
-    ctx.globalAlpha = 1;
   }
 
   private teleportFX(x0: number, y0: number, x1: number, y1: number) {
@@ -1518,9 +1510,11 @@ export class Game implements ProjectileWorld {
       ...(w.drunkTimer > 0 ? { dr: w.drunkTimer } : {}),
       ...(w.channelTimer > 0 ? { ch: 1 as const } : {}),
       ...(w.jumpHold > 0 ? { jh: w.jumpHold } : {}),
+      ...(w.portalCooldown > 0 ? { pc: w.portalCooldown } : {}),
       rope: w.rope.state,
       hx: r1(w.rope.hookX),
       hy: r1(w.rope.hookY),
+      ...(w.rope.state === 'flying' ? { hvx: r1(w.rope.hookVx), hvy: r1(w.rope.hookVy) } : {}),
       rl: r1(w.rope.length),
       ack: this.remoteInputs.get(w.id)?.ack ?? 0
     }));
@@ -1567,15 +1561,17 @@ export class Game implements ProjectileWorld {
     this.fluidTick = s.ft;
     this.terrain.stepFluids(s.ft);
     this.fluidFx();
-    if (s.th !== undefined && !this.resyncAsked) {
+    if (s.th !== undefined) {
       const mine = this.terrain.fluidHash();
       if (mine !== s.th) this.askResync(`hash ${mine} ≠ ${s.th} at tick ${s.ft}`);
     }
   }
 
   private askResync(why: string) {
-    if (this.resyncAsked) return;
+    const now = performance.now();
+    if (this.resyncAsked && now - this.resyncAskedAt < RESYNC_RETRY_MS) return;
     this.resyncAsked = true;
+    this.resyncAskedAt = now;
     console.warn(`[fluids] terrain out of sync (${why}), asking the host`);
     this.net.broadcast({ type: 'RESYNC' });
   }
@@ -1746,7 +1742,10 @@ export class Game implements ProjectileWorld {
         worm.rope.state = ws.rope;
         worm.rope.hookX = ws.hx;
         worm.rope.hookY = ws.hy;
+        worm.rope.hookVx = ws.hvx ?? 0;
+        worm.rope.hookVy = ws.hvy ?? 0;
         worm.rope.length = ws.rl;
+        worm.portalCooldown = ws.pc ?? 0;
         worm.grounded = false;
       }
     }
@@ -1798,13 +1797,19 @@ export class Game implements ProjectileWorld {
     worm.vx = ws.vx;
     worm.vy = ws.vy;
     worm.freezeTimer = ws.frozen;
+    worm.portalCooldown = ws.pc ?? 0;
     worm.rope.state = ws.rope;
     worm.rope.hookX = ws.hx;
     worm.rope.hookY = ws.hy;
+    worm.rope.hookVx = ws.hvx ?? 0;
+    worm.rope.hookVy = ws.hvy ?? 0;
     worm.rope.length = ws.rl;
     if (acked) worm.setRopeHeld(acked.input.rope);
 
-    for (const h of this.inputHistory) worm.update(h.input, this.terrain, null);
+    for (const h of this.inputHistory) {
+      worm.update(h.input, this.terrain, null);
+      this.portalStep(worm, false);
+    }
 
     // Small residual errors are smoothed instead of snapped
     const err = Math.hypot(worm.x - predictedX, worm.y - predictedY);
@@ -1817,310 +1822,31 @@ export class Game implements ProjectileWorld {
   }
 
   // ════════════════════════════════════════════════════════════════════════
-  // Camera & rendering
+  // Rendering (delegated to GameRenderer)
   // ════════════════════════════════════════════════════════════════════════
-
-  public resizeCanvas() {
-    this.canvas.width = window.innerWidth;
-    this.canvas.height = window.innerHeight;
-    // Show roughly the same slice of the world whatever the screen size
-    this.camZoom = Math.max(this.canvas.width / 560, this.canvas.height / 350);
-  }
-
-  public screenToWorld(screenX: number, screenY: number): { x: number; y: number } {
-    return {
-      x: (screenX - this.canvas.width / 2) / this.camZoom + this.camX,
-      y: (screenY - this.canvas.height / 2) / this.camZoom + this.camY
-    };
-  }
-
-  public worldToScreen(worldX: number, worldY: number): { x: number; y: number } {
-    return {
-      x: (worldX - this.camX) * this.camZoom + this.canvas.width / 2,
-      y: (worldY - this.camY) * this.camZoom + this.canvas.height / 2
-    };
-  }
-
-  private renderAlpha(now: number): number {
-    return Math.max(0, Math.min(1, (now - this.lastTickTime) / CONFIG.TICK_MS));
-  }
-
-  private updateCamera(now: number, alpha: number) {
-    const dt = Math.min(100, now - (this.lastRenderTime || now));
-    this.lastRenderTime = now;
-    const target = this.getLocalWorm();
-    if (target && target.isAlive()) {
-      // Look a little ahead, where you aim
-      const tx = target.prevX + (target.x - target.prevX) * alpha + Math.cos(target.aimAngle) * 22;
-      const ty = target.prevY + (target.y - target.prevY) * alpha + Math.sin(target.aimAngle) * 14;
-      if (!this.camFollowing) {
-        this.camX = tx;
-        this.camY = ty;
-        this.camFollowing = true;
-      } else {
-        // Frame-rate independent smoothing
-        const k = 1 - Math.exp(-dt / 90);
-        this.camX += (tx - this.camX) * k;
-        this.camY += (ty - this.camY) * k;
-      }
-    } else {
-      this.camFollowing = false;
-    }
-
-    const halfW = this.canvas.width / (2 * this.camZoom);
-    const halfH = this.canvas.height / (2 * this.camZoom);
-    const W = this.terrain.width;
-    const H = this.terrain.height;
-    this.camX = halfW * 2 >= W ? W / 2 : Math.max(halfW, Math.min(W - halfW, this.camX));
-    this.camY = halfH * 2 >= H ? H / 2 : Math.max(halfH, Math.min(H - halfH, this.camY));
-  }
 
   public render(now: number) {
     if (!this.isInMatch()) return;
-    const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const alpha = this.renderAlpha(now);
-    this.updateCamera(now, alpha);
-
-    const dt = Math.min(100, now - (this.lastFxTime || now));
-    this.lastFxTime = now;
-    const shake = this.cameraFx.offset(now, dt);
-    const sx = -shake.x;
-    const sy = -shake.y;
-    if (this.smoothActive && !this.smoothTerrain) {
-      // GPU context lost (driver reset…): fall back to the pixel renderer
-      for (const gl of [this.glSolid, this.glLiquid]) if (gl) gl.canvas.style.display = 'none';
-      this.canvas.classList.remove('over-terrain');
-      this.smoothActive = false;
-    }
-    const smooth = this.smoothActive;
-    this.terrain.flushRender(!smooth);
-    const view = { camX: this.camX - sx, camY: this.camY - sy, zoom: this.camZoom, time: this.frame };
-
-    if (smooth) {
-      // GPU layers below (terrain) and above (liquids); this canvas only holds the entities
-      this.glSolid!.render(this.terrain, view, cw, ch);
-      this.glLiquid!.render(this.terrain, view, cw, ch);
-      ctx.clearRect(0, 0, cw, ch);
-    } else {
-      ctx.imageSmoothingEnabled = false;
-      ctx.fillStyle = '#0a0a0a';
-      ctx.fillRect(0, 0, cw, ch);
-    }
-
-    ctx.save();
-    ctx.translate(cw / 2, ch / 2);
-    ctx.scale(this.camZoom, this.camZoom);
-    ctx.translate(-this.camX + sx, -this.camY + sy);
-
-    if (!smooth) this.terrain.draw(ctx);
-    ctx.imageSmoothingEnabled = true; // painted sprites
-    if (this.modifiers.gameMode === 'koth') this.drawKothZone(ctx);
-    this.drawCorpses(ctx, now);
-    this.drawZones(ctx, now);
-    this.drawPortals(ctx, now);
-    this.drawDecoys(ctx, alpha, now);
-    const ghosts = this.mut('ghosts');
-    const local = this.getLocalWorm();
-    for (const w of this.worms) {
-      const isLocal = w.id === this.localId;
-      const hidden = ghosts && !isLocal && (this.modifiers.gameMode !== 'teams' || !local || this.teamOf(w.id) !== this.teamOf(local.id));
-      w.draw(ctx, alpha, isLocal, this.terrain, now, hidden);
-    }
-    for (const c of this.gasClouds) c.draw(ctx, now);
-    this.drawChannels(ctx, now);
-    this.spawnWormDust();
-    this.particles.draw(ctx);
-    for (const p of this.projectiles) p.draw(ctx, alpha, now);
-    if (!smooth) this.terrain.drawLiquids(ctx, this.frame);
-    this.texts.draw(ctx, now);
-    ctx.restore();
-    this.screenFlash.draw(ctx, cw, ch, dt);
-
-    this.drawOffScreenIndicators();
-  }
-
-  /** Dust kicked up by the wizards: landings, jumps and footsteps */
-  private spawnWormDust() {
-    for (const e of WORM_FX) {
-      const dir = e.up ? 1 : -1; // away from the floor
-      const mat = this.terrain.materialAt(e.x, e.y - dir * 1.5);
-      const color = mat === CONFIG.MAT_SAND ? '#d9bf86' : mat === CONFIG.MAT_ICE ? '#dff2ff' : mat === CONFIG.MAT_ROCK ? '#9a98a0' : '#a8927a';
-      if (e.type === 'step') {
-        this.particles.spawn(e.x, e.y + dir, (Math.random() - 0.5) * 0.4, dir * 0.15, 'smoke', color, 3 + Math.random() * 2, 18);
-        continue;
-      }
-      const n = e.type === 'land' ? Math.min(10, 3 + Math.round(e.power * 1.5)) : 4;
-      for (let i = 0; i < n; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const sp = 0.3 + Math.random() * (e.type === 'land' ? 0.25 * e.power : 0.5);
-        this.particles.spawn(e.x + side * 2, e.y + dir, side * sp, dir * Math.random() * 0.3, 'smoke', color, 4 + Math.random() * 3, 22 + Math.floor(Math.random() * 10));
-      }
-      if (e.type === 'land' && e.power > 3) {
-        for (let i = 0; i < 4; i++) {
-          this.particles.spawn(e.x, e.y + dir, (Math.random() - 0.5) * 2, dir * (0.8 + Math.random()), 'dirt', color, 1, 25);
-        }
-        if (e.power > 4.5) this.cameraFx.addTrauma(0.15);
-      }
-    }
-    WORM_FX.length = 0;
-  }
-
-  /** Portals: a swirling ring per portal, cyan for the 1st and orange for the 2nd of each caster */
-  private drawPortals(ctx: CanvasRenderingContext2D, now: number) {
-    if (this.portals.length === 0) return;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const o of this.portals) {
-      const mine = this.portals.filter(x => x.owner === o.owner);
-      const first = mine[0] === o;
-      const linked = mine.length === 2;
-      const color = first ? '#4fd8ff' : '#ff9a3c';
-      const fade = Math.min(1, (PORTAL_LIFE - o.age) / 90) * Math.min(1, o.age / 10);
-      const pulse = 1 + Math.sin(now * 0.006 + o.x) * 0.06;
-      drawFx(ctx, 'circle_05', o.x, o.y, 30 * pulse, color, 0.45 * fade);
-      drawFx(ctx, 'twirl_01', o.x, o.y, 24 * pulse, color, (linked ? 1 : 0.5) * fade, now * (first ? 0.004 : -0.004));
-      drawFx(ctx, 'circle_02', o.x, o.y, 20, '#ffffff', 0.7 * fade);
-    }
-    ctx.restore();
-  }
-
-  /** Gravity anomalies: a slowly turning violet circle */
-  private drawZones(ctx: CanvasRenderingContext2D, now: number) {
-    if (this.zones.length === 0) return;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const z of this.zones) {
-      const fade = Math.min(1, (ZONE_LIFE - z.age) / 60) * Math.min(1, z.age / 15);
-      drawFx(ctx, 'circle_05', z.x, z.y, ZONE_RADIUS * 2.4, '#5b2fa0', 0.35 * fade);
-      drawFx(ctx, 'magic_02', z.x, z.y, ZONE_RADIUS * 2.1, '#b07cff', 0.5 * fade, now * 0.0006);
-      drawFx(ctx, 'circle_02', z.x, z.y, ZONE_RADIUS * 2.05, '#d9c2ff', 0.45 * fade);
-    }
-    ctx.restore();
-  }
-
-  /** Decoys look exactly like their caster: same robe, same name, same health bar */
-  private drawDecoys(ctx: CanvasRenderingContext2D, alpha: number, now: number) {
-    for (const p of this.projectiles) {
-      if (!p.alive || !p.weapon.decoy) continue;
-      const owner = this.worms.find(w => w.id === p.ownerId) ?? this.players.find(o => o.id === p.ownerId);
-      const color = owner?.color ?? '#ffffff';
-      const name = owner?.name ?? '?';
-      const hp = owner instanceof Worm && owner.isAlive() ? owner.health / owner.maxHealth : 1;
-      const x = p.prevX + (p.x - p.prevX) * alpha;
-      const y = p.prevY + (p.y - p.prevY) * alpha;
-      const f = p.vx >= 0 ? 1 : -1;
-      const foot = y + WIZARD_FOOT;
-      drawWizard(ctx, color, 'run', Math.floor(now / 70 + p.id) % 13, x, foot, f, WIZARD_HEIGHT);
-      // Fake spell orb, health bar and name
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      drawFx(ctx, 'circle_05', x + f * 10, y - 5, 10, '#ffd76a', 0.9);
-      ctx.restore();
-      const barY = foot - WIZARD_HEIGHT - 5;
-      ctx.fillStyle = 'rgba(15, 10, 8, 0.75)';
-      ctx.fillRect(x - 10.75, barY - 0.75, 21.5, 3.5);
-      ctx.fillStyle = hp > 0.5 ? '#2bd461' : hp > 0.25 ? '#ffaa22' : '#ee2b2b';
-      ctx.fillRect(x - 10, barY, 20 * hp, 2);
-      ctx.font = '600 5.5px "Pixelify Sans", Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
-      ctx.strokeText(name, x, barY - 2);
-      ctx.fillStyle = '#ffecb3';
-      ctx.fillText(name, x, barY - 2);
-    }
-  }
-
-  /** Mains Foudroyantes: arcs from every wizard who keeps the button held */
-  private drawChannels(ctx: CanvasRenderingContext2D, now: number) {
-    let crackling = false;
-    for (const w of this.worms) {
-      if (!w.isAlive() || w.channelTimer <= 0 || !w.weapon.channel) continue;
-      drawLightning(ctx, computeLightning(w, this.worms, this.terrain, this.isEnemyOf(w)), now);
-      crackling = true;
-    }
-    if (crackling && now - this.lastCrackle > 110) {
-      this.lastCrackle = now;
-      sound.playCrackle();
-    }
-  }
-
-  private drawKothZone(ctx: CanvasRenderingContext2D) {
-    const zx = this.terrain.width / 2;
-    const zy = this.terrain.height / 2;
-    const r = CONFIG.KOTH_ZONE_RADIUS;
-    const pulse = 0.5 + 0.5 * Math.sin(this.frame * 0.05);
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 215, 0, ${0.5 + pulse * 0.5})`;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.arc(zx, zy, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = `rgba(255, 215, 0, ${0.04 + pulse * 0.06})`;
-    ctx.fill();
-    ctx.font = '14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('👑', zx, zy);
-    ctx.restore();
-  }
-
-  /** Arrows on the screen edge pointing to wizards outside the view. */
-  private drawOffScreenIndicators() {
-    const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const local = this.getLocalWorm();
-    const margin = 30;
-    const size = 12;
-
-    for (const worm of this.worms) {
-      if (!worm.isAlive() || worm === local) continue;
-      const { x: sx, y: sy } = this.worldToScreen(worm.x, worm.y);
-      const bodyR = worm.radius * this.camZoom + 4;
-      if (sx >= bodyR && sx <= cw - bodyR && sy >= bodyR && sy <= ch - bodyR) continue;
-
-      const angle = Math.atan2(sy - ch / 2, sx - cw / 2);
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      let t = Infinity;
-      if (Math.abs(cos) > 0.0001) t = Math.min(t, Math.abs((cw / 2 - margin) / cos));
-      if (Math.abs(sin) > 0.0001) t = Math.min(t, Math.abs((ch / 2 - margin) / sin));
-      const ex = cw / 2 + cos * t;
-      const ey = ch / 2 + sin * t;
-
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(size, 0);
-      ctx.lineTo(-size * 0.6, -size * 0.55);
-      ctx.lineTo(-size * 0.6, size * 0.55);
-      ctx.closePath();
-      ctx.fillStyle = worm.color;
-      ctx.globalAlpha = 0.9;
-      ctx.fill();
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
-
-      const label = worm.name;
-      const lx = Math.max(50, Math.min(cw - 50, ex - cos * (size + 14)));
-      const ly = Math.max(14, Math.min(ch - 10, ey - sin * (size + 14)));
-      ctx.save();
-      ctx.font = '600 12px "Pixelify Sans", Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(0,0,0,0.7)';
-      ctx.fillText(label, lx + 1, ly + 1);
-      ctx.fillStyle = worm.color;
-      ctx.fillText(label, lx, ly);
-      ctx.restore();
-    }
+    this.renderer.render({
+      terrain: this.terrain,
+      particles: this.particles,
+      worms: this.worms,
+      projectiles: this.projectiles,
+      players: this.players,
+      corpses: this.corpses,
+      portals: this.portals,
+      zones: this.zones,
+      gasClouds: this.gasClouds,
+      modifiers: this.modifiers,
+      localId: this.localId,
+      frame: this.frame,
+      lastTickTime: this.lastTickTime,
+      cameraFx: this.cameraFx,
+      texts: this.texts,
+      screenFlash: this.screenFlash,
+      getLocalWorm: () => this.getLocalWorm(),
+      teamOf: (id) => this.teamOf(id),
+      isEnemyOf: (caster) => this.isEnemyOf(caster)
+    }, now);
   }
 }

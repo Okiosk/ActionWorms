@@ -121,7 +121,7 @@ function strokeBolts(ctx: CanvasRenderingContext2D, bolts: number[][]) {
 }
 
 /** Several flickering arcs per target, with forks; redrawn randomly every frame. */
-export function drawLightning(ctx: CanvasRenderingContext2D, s: LightningShape, now: number) {
+export function drawLightning(ctx: CanvasRenderingContext2D, s: LightningShape) {
   const bolts: number[][] = [];
   const addArcs = (x0: number, y0: number, x1: number, y1: number, n: number) => {
     for (let k = 0; k < n; k++) {
@@ -140,7 +140,6 @@ export function drawLightning(ctx: CanvasRenderingContext2D, s: LightningShape, 
   for (const h of s.hits) {
     if (h.worm) {
       addArcs(s.ox, s.oy, h.x, h.y, 3);
-      h.worm.shockedAt = now;
     } else {
       // Fizzling arcs spreading in the cone
       for (let k = 0; k < 3; k++) {
@@ -152,7 +151,6 @@ export function drawLightning(ctx: CanvasRenderingContext2D, s: LightningShape, 
   }
   if (s.chain) {
     addArcs(s.chain.from.x, s.chain.from.y, s.chain.to.x, s.chain.to.y, 2);
-    s.chain.to.worm!.shockedAt = now;
   }
 
   ctx.save();

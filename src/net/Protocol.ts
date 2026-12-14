@@ -58,9 +58,12 @@ export interface WormNetState {
   dr?: number;
   ch?: 1;       // channelling the Mains Foudroyantes
   jh?: number;  // variable jump: ticks of thrust left while the key is held
+  pc?: number;  // portal cooldown ticks
   rope: RopeState;
   hx: number;
   hy: number;
+  hvx?: number; // flying rope hook velocity (for client reconciliation)
+  hvy?: number;
   rl: number;   // rope length
   ack: number;  // last input sequence number processed for this player
 }
@@ -107,6 +110,10 @@ export type NetMessage =
       terrain?: Uint8Array; // RLE snapshot, only sent to players joining a match in progress…
       awake?: Uint8Array;   // …with the flowing materials' awake chunks…
       ft?: number;          // …and the tick of the automaton it was taken at
+      portals?: { o: string; x: number; y: number; age: number }[];
+      zones?: { x: number; y: number; age: number }[];
+      gas?: { x: number; y: number; o: string; age: number }[];
+      lavaY?: number;
     }
   | { type: 'SELECT_WEAPON'; weaponId: WeaponId; secondaryId?: WeaponId }
   | { type: 'INPUT'; seq: number; input: WormInput }
@@ -121,3 +128,15 @@ export type NetMessage =
   | { type: 'RETURN_TO_LOBBY' }
   | { type: 'PING'; time: number }
   | { type: 'PONG'; time: number };
+
+const VALID_TYPES = new Set<NetMessage['type']>([
+  'JOIN', 'WELCOME', 'LOBBY_UPDATE', 'START_MATCH', 'SELECT_WEAPON', 'INPUT',
+  'STATE', 'RESYNC', 'TERRAIN', 'MATCH_OVER', 'RETURN_TO_LOBBY', 'PING', 'PONG'
+]);
+
+/** Runtime guard against malformed or non-object PeerJS payloads. */
+export function isNetMessage(data: unknown): data is NetMessage {
+  if (typeof data !== 'object' || data === null) return false;
+  const type = (data as { type?: unknown }).type;
+  return typeof type === 'string' && VALID_TYPES.has(type as NetMessage['type']);
+}

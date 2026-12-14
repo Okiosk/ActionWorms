@@ -20,17 +20,19 @@ export class ShopUI {
   /** Spell shown in the detail bar (the last one clicked) */
   private focus: WeaponId = DEFAULT_WEAPON;
   private onChoose: ((primary: WeaponId, secondary: WeaponId) => void) | null = null;
+  private canConfirm: () => boolean;
   private visible = false;
   /** Open Grimoire mutator: everything is free */
   private free = false;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, canConfirm: () => boolean = () => true) {
+    this.canConfirm = canConfirm;
     this.el = document.createElement('div');
     this.el.id = 'shop-overlay';
     container.appendChild(this.el);
 
     window.addEventListener('keydown', (e) => {
-      if (!this.visible || e.repeat) return;
+      if (!this.visible || e.repeat || !this.canConfirm()) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         this.confirm();
@@ -105,18 +107,32 @@ export class ShopUI {
     }).join('');
   }
 
-  private render() {
-    if (!this.worm) return;
+  private renderDetailHtml(): string {
     const sel = WEAPON_REGISTRY[this.focus];
-    const money = this.worm.money;
     const total = this.total();
     const stats = [
       sel.spellSchool,
       sel.damage > 0 ? `Damage ${sel.damage}${sel.pelletCount ? ` × ${sel.pelletCount}` : ''}` : 'No damage',
       sel.channel ? 'Continuous (hold)' : `Cooldown ${(sel.cooldown / 60).toFixed(1)} s`
     ].join(' · ');
-    const body = this.el.querySelector('.shop-body');
-    const scroll = body ? body.scrollTop : 0;
+    return `
+      <span class="sicon big" style="${spellIconStyle(sel.id)}" aria-hidden="true"></span>
+      <div class="txt">
+        <b>${sel.name}</b>
+        <div class="stats">${sel.slot === 'primary' ? 'Primary' : 'Secondary'} · ${stats}</div>
+        <div class="loadout">
+          <span class="sicon small" style="${spellIconStyle(this.selected.primary)}"></span>${WEAPON_REGISTRY[this.selected.primary].name}
+          <span class="plus">+</span>
+          <span class="sicon small" style="${spellIconStyle(this.selected.secondary)}"></span>${WEAPON_REGISTRY[this.selected.secondary].name}
+          <span class="cost">${this.free || total === 0 ? 'Free' : `<span class="ico ico-gold"></span>${total}`}</span>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-big" id="shop-go"><span class="ico ico-play"></span>Enter the arena</button>`;
+  }
+
+  private render() {
+    if (!this.worm) return;
+    const money = this.worm.money;
 
     this.el.innerHTML = `
       <div class="shop">
@@ -130,31 +146,16 @@ export class ShopUI {
           <div class="slot-title"><span class="mouse-key">RMB</span>Secondary spell <small>utility, control, movement</small></div>
           <div class="spell-grid">${this.cards(SECONDARIES)}</div>
         </div>
-        <div class="spell-detail">
-          <span class="sicon big" style="${spellIconStyle(sel.id)}" aria-hidden="true"></span>
-          <div class="txt">
-            <b>${sel.name}</b>
-            <div class="stats">${sel.slot === 'primary' ? 'Primary' : 'Secondary'} · ${stats}</div>
-            <div class="loadout">
-              <span class="sicon small" style="${spellIconStyle(this.selected.primary)}"></span>${WEAPON_REGISTRY[this.selected.primary].name}
-              <span class="plus">+</span>
-              <span class="sicon small" style="${spellIconStyle(this.selected.secondary)}"></span>${WEAPON_REGISTRY[this.selected.secondary].name}
-              <span class="cost">${this.free || total === 0 ? 'Free' : `<span class="ico ico-gold"></span>${total}`}</span>
-            </div>
-          </div>
-          <button class="btn btn-primary btn-big" id="shop-go"><span class="ico ico-play"></span>Enter the arena</button>
-        </div>
+        <div class="spell-detail" id="shop-detail">${this.renderDetailHtml()}</div>
         <div class="hint">Double-click or <kbd>Enter</kbd> to confirm · +${MONEY_KILL} gold per wizard defeated, +${MONEY_DEATH} gold per death</div>
       </div>`;
-    const newBody = this.el.querySelector('.shop-body');
-    if (newBody) newBody.scrollTop = scroll;
 
     this.el.querySelectorAll<HTMLElement>('.spell').forEach(btn => {
       const id = btn.dataset.id as WeaponId;
       btn.addEventListener('click', () => {
         if (!this.canAfford(id)) return;
         this.pick(id);
-        this.render();
+        this.updateSelection();
       });
       btn.addEventListener('dblclick', () => {
         if (!this.canAfford(id)) return;
@@ -162,6 +163,28 @@ export class ShopUI {
         this.confirm();
       });
     });
+    this.bindConfirmButton();
+  }
+
+  /** Updates selected cards and the detail footer in place (keeps buttons alive so dblclick works). */
+  private updateSelection() {
+    if (!this.worm) return;
+    this.el.querySelectorAll<HTMLElement>('.spell').forEach(btn => {
+      const id = btn.dataset.id as WeaponId;
+      const slot = WEAPON_REGISTRY[id].slot;
+      const sel = this.selected[slot] === id;
+      btn.classList.toggle('selected', sel);
+      btn.classList.toggle('sel-corners', sel);
+      btn.classList.toggle('locked', !this.canAfford(id));
+    });
+    const detail = this.el.querySelector('#shop-detail');
+    if (detail) {
+      detail.innerHTML = this.renderDetailHtml();
+      this.bindConfirmButton();
+    }
+  }
+
+  private bindConfirmButton() {
     this.el.querySelector('#shop-go')?.addEventListener('click', () => this.confirm());
   }
 

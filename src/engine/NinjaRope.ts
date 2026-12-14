@@ -13,11 +13,10 @@ export class NinjaRope {
   public state: RopeState = 'idle';
   public hookX: number = 0;
   public hookY: number = 0;
-  private hookVx: number = 0;
-  private hookVy: number = 0;
+  public hookVx: number = 0;
+  public hookVy: number = 0;
   public length: number = 0;
   public maxLength: number = CONFIG.ROPE_MAX_LENGTH;
-  private animTimer: number = 0;
 
   public setReach(reach: 'normal' | 'infinite') {
     this.maxLength = reach === 'infinite' ? 99999 : CONFIG.ROPE_MAX_LENGTH;
@@ -35,6 +34,8 @@ export class NinjaRope {
 
   public release() {
     this.state = 'idle';
+    this.hookVx = 0;
+    this.hookVy = 0;
   }
 
   public isAttached(): boolean {
@@ -43,7 +44,6 @@ export class NinjaRope {
 
   public update(wormX: number, wormY: number, terrain: Terrain, reelIn: boolean, reelOut: boolean, playSound: boolean) {
     if (this.state === 'idle') return;
-    this.animTimer++;
 
     if (this.state === 'flying') {
       // 2 px sub-steps so thin walls are never skipped
@@ -84,11 +84,11 @@ export class NinjaRope {
   }
 
   /** Draws the arcane tether from the wizard to the anchor rune. */
-  public draw(ctx: CanvasRenderingContext2D, wormX: number, wormY: number) {
+  public draw(ctx: CanvasRenderingContext2D, wormX: number, wormY: number, now: number) {
     if (this.state === 'idle') return;
 
     ctx.save();
-    const pulse = 0.5 + 0.5 * Math.sin(this.animTimer * 0.15);
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.009);
     const attached = this.state === 'attached';
     ctx.shadowBlur = 8;
     ctx.shadowColor = attached ? '#55ddff' : '#aa77ff';

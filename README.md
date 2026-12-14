@@ -105,7 +105,7 @@ Pour le ressenti (« juice ») :
 - **Sorciers** : ils s'écrasent à l'atterrissage, s'étirent au saut, flashent en blanc quand ils sont touchés et soulèvent de la poussière en courant.
 - **Chiffres flottants** : dégâts, soins, or gagné et « K.O. ! ».
 - **Effets d'écran** : bords rouges quand tu es touché, pulsation rouge quand ta vie est basse, éclair lumineux pour les grosses explosions.
-- **Annonces** : « Éliminé ! », puis « Double élimination ! », « Triple ! »… quand tu enchaînes les éliminations.
+- **Annonces** : « Eliminated! », puis « Double kill! », « Triple kill! »… quand tu enchaînes les éliminations.
 
 L'interface (menus, salon, grimoire, HUD) est habillée en **bois fantasy pixel art** : panneaux suspendus à des chaînes, boutons, plaques sombres, barre de vie en forme de dragon, barre de recharge, bougies, orbes de feu et de glace pour les équipes, coins de sélection animés. Tout est découpé dans le pack « UI Bundle Free » et agrandi par paliers entiers pour garder des pixels nets. Le texte utilise la police pixel Pixelify Sans, fournie avec le jeu.
 
@@ -163,7 +163,8 @@ Ouvre l'URL locale dans plusieurs onglets pour tester le multijoueur. Le déploi
 
 ### Organisation du code
 
-- `src/engine/Game.ts` — boucle de jeu, logique hôte/client, réseau, rendu
+- `src/engine/Game.ts` — boucle de jeu, logique hôte/client, réseau
+- `src/engine/GameRenderer.ts` — rendu 2D/WebGL, caméra, effets visuels et indicateurs hors-écran
 - `src/engine/Worm.ts`, `NinjaRope.ts`, `Projectile.ts` — physique du sorcier, du grappin et des sorts
 - `src/engine/Sprites.ts` — sprites peints : sorcier animé (recoloré par joueur), particules, icônes
 - `src/engine/Particles.ts` — particules : sang, fumée, flammes, étincelles, explosions
@@ -173,7 +174,7 @@ Ouvre l'URL locale dans plusieurs onglets pour tester le multijoueur. Le déploi
 - `src/engine/Terrain.ts` — terrain destructible multi-matériaux (et rendu pixel de secours)
 - `src/engine/Fluids.ts` — écoulement du sable et des liquides (automate déterministe, synchronisé par ticks)
 - `src/engine/TerrainGL.ts` — rendu lisse du terrain en WebGL2 (shader)
-- `src/engine/MapGenerator.ts` — génération des 6 cartes
+- `src/engine/MapGenerator.ts` — génération des 8 cartes
 - `src/net/` — connexion PeerJS et format des messages
 - `src/ui/` — menus et salon, HUD, grimoire
 - `src/weapons/WeaponRegistry.ts` — réglages des sorts

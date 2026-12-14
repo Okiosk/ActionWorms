@@ -14,34 +14,45 @@ window.addEventListener('DOMContentLoaded', () => {
   const net = new NetworkManager();
   const game = new Game(canvas, net);
   const hud = new HUD(hudContainer);
-  const shop = new ShopUI(hudContainer);
+  let menu!: LobbyUI;
+  const shop = new ShopUI(hudContainer, () => menu.currentScreen === 'hidden');
   if (import.meta.env.DEV) Object.assign(window, { game, net }); // console debugging
 
   // ── Menus ────────────────────────────────────────────────────────────────
+  let joinToken = 0;
   let joinRetry: number | null = null;
+  let joinTimeout: number | null = null;
   const stopJoinRetry = () => {
+    joinToken++;
     if (joinRetry !== null) clearInterval(joinRetry);
+    if (joinTimeout !== null) clearTimeout(joinTimeout);
     joinRetry = null;
+    joinTimeout = null;
+    game.onWelcome = undefined;
   };
 
-  const menu = new LobbyUI(menuContainer, game, {
+  menu = new LobbyUI(menuContainer, game, {
     onHost: async (name) => {
+      stopJoinRetry();
       const code = await net.hostRoom();
       game.openHostLobby(name);
       return code;
     },
     onJoin: async (code, name) => {
+      stopJoinRetry();
+      const token = joinToken;
       game.prepareClient();
       await net.joinRoom(code);
+      if (token !== joinToken) return;
       await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
+        joinTimeout = window.setTimeout(() => {
+          if (token !== joinToken) return;
           stopJoinRetry();
           reject(new Error('The host is not answering.'));
         }, 8000);
         game.onWelcome = () => {
-          clearTimeout(timeout);
+          if (token !== joinToken) return;
           stopJoinRetry();
-          game.onWelcome = undefined;
           resolve();
         };
         const sendJoin = () => net.broadcast({ type: 'JOIN', name });
@@ -114,7 +125,10 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement;
+  const typing = (e: KeyboardEvent) =>
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement;
   window.addEventListener('keydown', (e) => {
     if (typing(e)) return;
     keys[e.code] = true;
@@ -123,7 +137,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     if (e.code === 'Escape' && game.phase === 'playing') {
       if (menu.currentScreen === 'pause') menu.hide();
-      else if (menu.currentScreen === 'hidden') menu.showPause();
+      else if (menu.currentScreen === 'hidden' && !shop.isVisible()) menu.showPause();
     }
   });
   window.addEventListener('keyup', (e) => {
@@ -143,12 +157,13 @@ window.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const world = game.screenToWorld(mouseX, mouseY);
+    // e.code uses physical key positions, so KeyA/KeyW already map to Q/Z on AZERTY keyboards
     game.localInput = {
-      left: !!(keys.KeyA || keys.KeyQ || keys.ArrowLeft),
+      left: !!(keys.KeyA || keys.ArrowLeft),
       right: !!(keys.KeyD || keys.ArrowRight),
-      up: !!(keys.KeyW || keys.KeyZ || keys.ArrowUp),
+      up: !!(keys.KeyW || keys.ArrowUp),
       down: !!(keys.KeyS || keys.ArrowDown),
-      jump: !!(keys.KeyW || keys.KeyZ || keys.Space || keys.ArrowUp),
+      jump: !!(keys.KeyW || keys.Space || keys.ArrowUp),
       fire: mouseLeft || !!keys.KeyF,                                   // primary spell
       fire2: mouseRight || !!keys.KeyR,                                 // secondary spell
       rope: !!keys.ShiftLeft || !!keys.ShiftRight || !!keys.KeyE,       // grappling hook

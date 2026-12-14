@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { NetMessage } from './Protocol';
+import { isNetMessage, NetMessage } from './Protocol';
 
 export type NetRole = 'offline' | 'host' | 'client';
 
@@ -30,6 +30,7 @@ export class NetworkManager {
   public pingMs: number = 0;
   public lastPacketTime: number = 0;
   private pingInterval: number | null = null;
+  private peerPings = new Map<string, number>();
 
   public onMessageReceived: ((msg: NetMessage, fromId: string) => void) | null = null;
   public onPeerLeft: ((peerId: string) => void) | null = null;
@@ -107,11 +108,12 @@ export class NetworkManager {
           this.startPing();
           resolve();
         });
-        conn.on('data', (data) => this.handleIncomingMessage(data as NetMessage, target));
-        conn.on('close', () => this.handleDisconnect(target));
+        conn.on('data', (data) => this.handleIncomingMessage(data, target));
+        conn.on('close', () => this.handleDisconnect(target, conn));
         conn.on('error', (err) => {
           console.error('Connection error:', err);
-          fail('Could not join the game.');
+          if (!settled) fail('Could not join the game.');
+          else this.handleDisconnect(target, conn);
         });
       });
 
@@ -131,33 +133,57 @@ export class NetworkManager {
       return;
     }
     this.connections.set(conn.peer, conn);
-    conn.on('data', (data) => this.handleIncomingMessage(data as NetMessage, conn.peer));
-    conn.on('close', () => this.handleDisconnect(conn.peer));
+    conn.on('data', (data) => this.handleIncomingMessage(data, conn.peer));
+    conn.on('close', () => this.handleDisconnect(conn.peer, conn));
     conn.on('error', (err) => {
       console.error('Connection error with', conn.peer, err);
-      this.handleDisconnect(conn.peer);
+      this.handleDisconnect(conn.peer, conn);
     });
   }
 
-  private handleDisconnect(peerId: string) {
+  private handleDisconnect(peerId: string, conn?: DataConnection) {
     if (this.role === 'offline') return; // we closed it ourselves
     if (this.role === 'host') {
+      if (conn && this.connections.get(peerId) !== conn) return; // stale connection replaced by a newer one
       if (!this.connections.delete(peerId)) return;
+      this.peerPings.delete(peerId);
+      this.updateHostPing();
     } else {
+      if (conn && this.hostConnection !== conn) return;
+      if (!this.isConnected) return;
       this.isConnected = false;
     }
     this.onPeerLeft?.(peerId);
   }
 
-  private handleIncomingMessage(msg: NetMessage, fromId: string) {
+  private updateHostPing() {
+    if (this.peerPings.size === 0) {
+      this.pingMs = 0;
+      return;
+    }
+    let sum = 0;
+    for (const ms of this.peerPings.values()) sum += ms;
+    this.pingMs = Math.round(sum / this.peerPings.size);
+  }
+
+  private handleIncomingMessage(raw: unknown, fromId: string) {
+    if (!isNetMessage(raw)) return;
+    const msg = raw;
     this.lastPacketTime = performance.now();
 
     if (msg.type === 'PING') {
-      this.sendTo(fromId, { type: 'PONG', time: msg.time });
+      if (typeof msg.time === 'number') this.sendTo(fromId, { type: 'PONG', time: msg.time });
       return;
     }
     if (msg.type === 'PONG') {
-      this.pingMs = Math.max(1, Math.round(performance.now() - msg.time));
+      if (typeof msg.time !== 'number') return;
+      const rtt = Math.max(1, Math.round(performance.now() - msg.time));
+      if (this.role === 'host') {
+        this.peerPings.set(fromId, rtt);
+        this.updateHostPing();
+      } else {
+        this.pingMs = rtt;
+      }
       return;
     }
     this.onMessageReceived?.(msg, fromId);
@@ -201,12 +227,14 @@ export class NetworkManager {
     const conn = this.connections.get(peerId);
     if (!conn) return;
     if (conn.open) conn.send(msg);
-    else conn.on('open', () => conn.send(msg));
+    else conn.once('open', () => conn.send(msg));
   }
 
   public close() {
     this.role = 'offline';
     this.isConnected = false;
+    this.pingMs = 0;
+    this.peerPings.clear();
     this.stopPing();
     for (const conn of this.connections.values()) conn.close();
     this.connections.clear();

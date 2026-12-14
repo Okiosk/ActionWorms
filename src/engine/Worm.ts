@@ -29,7 +29,6 @@ export interface WormFx {
 
 /** Visual events produced while drawing the wizards (dust when landing, jumping, running) — consumed by Game */
 export interface WormFxEvent { type: 'land' | 'jump' | 'step'; x: number; y: number; power: number; up: boolean }
-export const WORM_FX: WormFxEvent[] = [];
 
 export const EMPTY_INPUT: WormInput = {
   left: false, right: false, up: false, down: false, jump: false, fire: false, fire2: false, rope: false
@@ -94,6 +93,8 @@ export class Worm {
   public drunkTimer: number = 0;      // Ivresse: left/right swapped, wobbly aim
   /** Mains Foudroyantes: > 0 while the caster keeps the arcs going */
   public channelTimer: number = 0;
+  /** Consecutive channel casts (used by Random Spells so lightning swaps after a short burst) */
+  public channelCasts: number = 0;
   /** Last time electric arcs hit this wizard (rendering) */
   public shockedAt = -1e9;
   /** Dead and choosing a spell in the grimoire — do not respawn automatically */
@@ -103,7 +104,6 @@ export class Worm {
   public rope: NinjaRope = new NinjaRope();
   private ropeHeld: boolean = false;
   // Animation state (rendering only, in ms)
-  private animTimer: number = 0;
   private castAt = -1e9;
   private hurtAt = -1e9;
   private seenHealth = 0;
@@ -159,6 +159,8 @@ export class Worm {
     this.burnTimer = 0;
     this.clearCurses();
     this.channelTimer = 0;
+    this.channelCasts = 0;
+    this.portalCooldown = 0;
     this.waitingForShop = false;
     this.rope.release();
     this.shotCooldown = 0;
@@ -220,7 +222,10 @@ export class Worm {
     if (fx) {
       if (this.shotCooldown > 0) this.shotCooldown--;
       if (this.shotCooldown2 > 0) this.shotCooldown2--;
-      if (this.channelTimer > 0) this.channelTimer--;
+      if (this.channelTimer > 0) {
+        this.channelTimer--;
+        if (this.channelTimer === 0) this.channelCasts = 0;
+      }
     }
 
     const frozen = this.freezeTimer > 0;
@@ -569,7 +574,7 @@ export class Worm {
   // ════════════════════════════════════════════════════════════════════════
 
   /** Picks the animation frame: hurt > casting > airborne > running > idle. */
-  private updatePose(terrain: Terrain, now: number) {
+  private updatePose(terrain: Terrain, now: number, fxOut?: WormFxEvent[]) {
     const dt = Math.min(100, now - (this.lastDrawAt || now));
     this.lastDrawAt = now;
     if (this.health < this.seenHealth - 3) this.hurtAt = now;
@@ -585,10 +590,10 @@ export class Worm {
     const feetY = this.y + (this.upsideDown ? -WIZARD_FOOT : WIZARD_FOOT);
     if (onGround && !this.wasOnGround && this.airFall > 1.3) {
       this.squash = -Math.min(0.34, this.airFall * 0.075);
-      WORM_FX.push({ type: 'land', x: this.x, y: feetY, power: this.airFall, up: this.upsideDown });
+      fxOut?.push({ type: 'land', x: this.x, y: feetY, power: this.airFall, up: this.upsideDown });
     } else if (!onGround && this.wasOnGround && fall < -1.2) {
       this.squash = 0.2;
-      WORM_FX.push({ type: 'jump', x: this.x, y: feetY, power: -fall, up: this.upsideDown });
+      fxOut?.push({ type: 'jump', x: this.x, y: feetY, power: -fall, up: this.upsideDown });
     }
     this.airFall = onGround ? 0 : Math.max(this.airFall, fall);
     this.wasOnGround = onGround;
@@ -619,7 +624,7 @@ export class Worm {
       pose.anim = 'run';
       pose.frame = Math.floor(this.runPhase) % 13;
       if (pose.frame !== prevFrame && (pose.frame === 3 || pose.frame === 9)) {
-        WORM_FX.push({ type: 'step', x: this.x, y: feetY, power: speed, up: this.upsideDown });
+        fxOut?.push({ type: 'step', x: this.x, y: feetY, power: speed, up: this.upsideDown });
       }
     } else {
       this.idlePhase += dt * 0.011;
@@ -629,13 +634,12 @@ export class Worm {
   }
 
   /** `ghost`: Fantômes mutator — almost invisible unless casting or hurt */
-  public draw(ctx: CanvasRenderingContext2D, alpha: number, isLocal: boolean, terrain: Terrain, now: number, ghost = false) {
+  public draw(ctx: CanvasRenderingContext2D, alpha: number, isLocal: boolean, terrain: Terrain, now: number, ghost = false, fxOut?: WormFxEvent[]) {
     if (!this.isAlive()) {
       this.seenHealth = 0;
       return;
     }
-    this.animTimer++;
-    this.updatePose(terrain, now);
+    this.updatePose(terrain, now, fxOut);
     if (ghost) {
       const since = Math.min(now - this.castAt, now - this.hurtAt, now - this.shockedAt);
       const vis = since < 900 ? 1 : since < 1500 ? 1 - ((since - 900) / 600) * 0.94 : 0.06;
@@ -662,7 +666,7 @@ export class Worm {
     const aimCos = Math.cos(this.aimAngle);
     const aimSin = Math.sin(this.aimAngle);
 
-    this.rope.draw(ctx, px, py);
+    this.rope.draw(ctx, px, py, now);
 
     // In a gravity anomaly the wizard stands on the ceiling: drawn upside down
     const flip = WORLD_ENV.gravityAt(px, py) < 0;
@@ -709,16 +713,17 @@ export class Worm {
       ctx.restore();
     }
     if (frozen) {
-      // Encased in ice
+      // Encased in ice (respect existing ghost opacity)
       ctx.save();
-      ctx.globalAlpha = 0.35;
+      const baseAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = baseAlpha * 0.35;
       ctx.fillStyle = '#cdeeff';
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 0.6;
       ctx.beginPath();
       ctx.roundRect(px - 7.5, footY - WIZARD_HEIGHT - 1.5, 15, WIZARD_HEIGHT + 2, 2.5);
       ctx.fill();
-      ctx.globalAlpha = 0.8;
+      ctx.globalAlpha = baseAlpha * 0.8;
       ctx.stroke();
       ctx.restore();
     }
@@ -765,7 +770,7 @@ export class Worm {
       const fading = this.shieldTimer < 40 && Math.floor(this.shieldTimer / 5) % 2 === 0;
       const a = fading ? 0.35 : 0.8;
       drawFx(ctx, 'light_01', px, py - 4 * up, 34, '#7fd4ff', a * 0.45, now * 0.001);
-      drawFx(ctx, 'circle_02', px, py - 4 * up, 30 + Math.sin(this.animTimer * 0.2), '#a8e6ff', a);
+      drawFx(ctx, 'circle_02', px, py - 4 * up, 30 + Math.sin(now * 0.012), '#a8e6ff', a);
     }
     ctx.restore();
 

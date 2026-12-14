@@ -43,6 +43,10 @@ function esc(str: string): string {
   return str.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
+function safeColor(color: string): string {
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#ffffff';
+}
+
 /** Main menu, lobby, game over and pause screens. */
 export class LobbyUI {
   private el: HTMLElement;
@@ -52,6 +56,7 @@ export class LobbyUI {
   public roomCode = '';
   private screen: 'main' | 'connecting' | 'lobby' | 'over' | 'pause' | 'disconnected' | 'hidden' = 'main';
   private previewKey = '';
+  private previewTerrain: Terrain | null = null;
 
   constructor(container: HTMLElement, game: Game, callbacks: MenuCallbacks) {
     this.el = container;
@@ -59,7 +64,7 @@ export class LobbyUI {
     this.cb = callbacks;
     let saved = '';
     try {
-      saved = localStorage.getItem('action_worms_nickname') || '';
+      saved = localStorage.getItem('arcane_worms_nickname') || localStorage.getItem('action_worms_nickname') || '';
     } catch {
       // storage unavailable
     }
@@ -73,7 +78,7 @@ export class LobbyUI {
   private setName(name: string) {
     this.playerName = name.trim().slice(0, 16) || 'Wizard';
     try {
-      localStorage.setItem('action_worms_nickname', this.playerName);
+      localStorage.setItem('arcane_worms_nickname', this.playerName);
     } catch {
       // storage unavailable
     }
@@ -359,9 +364,10 @@ export class LobbyUI {
       const chip = !teams ? '' : isHost
         ? `<button class="team-chip t${t}" data-team="${esc(p.id)}">${orb}${CONFIG.TEAM_NAMES[t]}</button>`
         : `<span class="team-chip t${t}">${orb}${CONFIG.TEAM_NAMES[t]}</span>`;
+      const col = safeColor(p.color);
       return `
         <div class="player ${p.id === g.localId ? 'me' : ''}">
-          <span class="dot" style="background:${p.color};color:${p.color}"></span>
+          <span class="dot" style="background:${col};color:${col}"></span>
           <span class="name">${esc(p.name)}</span>
           ${p.isHost ? '<span class="badge">Host</span>' : ''}
           ${p.id === g.localId ? '<span class="badge">You</span>' : ''}
@@ -415,9 +421,9 @@ export class LobbyUI {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
-    const t = new Terrain();
-    t.generateMap(mods.mapSeed, mods.mapType, hazards, zone);
-    t.drawPreview(ctx, canvas.width, canvas.height);
+    this.previewTerrain ??= new Terrain();
+    this.previewTerrain.generateMap(mods.mapSeed, mods.mapType, hazards, zone);
+    this.previewTerrain.drawPreview(ctx, canvas.width, canvas.height);
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -431,7 +437,7 @@ export class LobbyUI {
     const rows = result.standings.map((w, i) => `
       <tr class="${w.id === g.localId ? 'me' : ''}">
         <td>${i + 1}</td>
-        <td><span class="dot" style="background:${w.color}"></span>${esc(w.name)}</td>
+        <td><span class="dot" style="background:${safeColor(w.color)}"></span>${esc(w.name)}</td>
         <td class="num">${koth ? `${Math.floor(w.score / 60)} s` : w.frags}</td>
         <td class="num">${w.deaths}</td>
       </tr>`).join('');

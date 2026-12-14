@@ -66,7 +66,7 @@ export interface WeaponDef {
   channel?: boolean;        // held down: continuous electric arcs (no projectile)
   meteorCount?: number;     // calls this many meteors from the sky where it lands
   shieldDuration?: number;  // self-cast: reflecting shield for this many ticks (no projectile)
-  fire?: boolean;           // fire spell: burns wood, fizzles in water
+  fire?: boolean;           // fire spell: burns wood (flamer fizzles in water)
   portal?: boolean;         // opens a portal where it lands (2 per caster, linked)
   hotPotato?: boolean;      // sticks to the wizard it touches, jumps to whoever he touches, then blows up
   tornado?: boolean;        // whirlwind rolling along the ground, lifting and carrying wizards

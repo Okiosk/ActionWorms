@@ -1,10 +1,13 @@
 export class SoundEffects {
   private ctx: AudioContext | null = null;
+  private output: AudioNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   public enabled: boolean = SoundEffects.loadEnabled();
   public volume: number = 0.5;
   private spellBuffers: (AudioBuffer | null)[] = [null, null, null, null, null];
-  private isPreloading: boolean = false;
+  private spellLoading: boolean[] = [false, false, false, false, false];
+  private lastExplosionAt = 0;
+  private lastHurtAt = 0;
 
   private static loadEnabled(): boolean {
     try {
@@ -28,20 +31,34 @@ export class SoundEffects {
     if (!this.ctx) {
       const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtxClass();
+      // Soft limiter / compressor prevents clipping during powder chain reactions
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 8;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.12;
+      comp.connect(this.ctx.destination);
+      this.output = comp;
       this.generateNoiseBuffer();
       this.preloadSpellSounds();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
+  private get dest(): AudioNode {
+    return this.output ?? this.ctx!.destination;
+  }
+
   private preloadSpellSounds() {
-    if (this.isPreloading || !this.ctx) return;
-    this.isPreloading = true;
+    if (!this.ctx) return;
     const base = import.meta.env.BASE_URL;
     for (let i = 1; i <= 5; i++) {
       const idx = i - 1;
+      if (this.spellBuffers[idx] || this.spellLoading[idx]) continue;
+      this.spellLoading[idx] = true;
       const url = `${base}assets/audio/spell${i}.ogg`;
       fetch(url)
         .then(res => {
@@ -53,7 +70,10 @@ export class SoundEffects {
           if (buf) this.spellBuffers[idx] = buf;
         })
         .catch(() => {
-          // Fallback gracefully if network/offline
+          // Allow retry later if offline/transient failure
+        })
+        .finally(() => {
+          this.spellLoading[idx] = false;
         });
     }
   }
@@ -85,7 +105,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.35);
@@ -93,6 +113,9 @@ export class SoundEffects {
 
   public playExplosion(radius: number = 18) {
     if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.lastExplosionAt < 35) return;
+    this.lastExplosionAt = now;
     this.initCtx();
     if (!this.ctx || !this.noiseBuffer) return;
 
@@ -115,7 +138,7 @@ export class SoundEffects {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     noise.start(t);
     noise.stop(t + duration);
@@ -131,7 +154,7 @@ export class SoundEffects {
     oscGain.gain.exponentialRampToValueAtTime(0.001, t + duration * 0.7);
 
     osc.connect(oscGain);
-    oscGain.connect(this.ctx.destination);
+    oscGain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + duration * 0.7);
@@ -154,7 +177,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.07);
@@ -177,7 +200,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.12);
@@ -200,7 +223,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.06);
@@ -208,6 +231,9 @@ export class SoundEffects {
 
   public playHurt() {
     if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.lastHurtAt < 40) return;
+    this.lastHurtAt = now;
     this.initCtx();
     if (!this.ctx) return;
 
@@ -223,7 +249,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.12);
@@ -246,7 +272,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
 
     osc.start(t);
     osc.stop(t + 0.5);
@@ -266,7 +292,7 @@ export class SoundEffects {
     gain.gain.setValueAtTime(0.3 * this.volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.15);
   }
@@ -284,7 +310,7 @@ export class SoundEffects {
     gain.gain.setValueAtTime(0.45 * this.volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.4);
   }
@@ -302,7 +328,7 @@ export class SoundEffects {
     gain.gain.setValueAtTime(0.25 * this.volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.08);
   }
@@ -320,7 +346,7 @@ export class SoundEffects {
     gain.gain.setValueAtTime(0.2 * this.volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.06);
   }
@@ -339,7 +365,7 @@ export class SoundEffects {
     gain.gain.setValueAtTime(0.35 * this.volume, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + 0.6);
   }
@@ -355,7 +381,7 @@ export class SoundEffects {
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.55 * this.volume * volMultiplier, this.ctx.currentTime);
       src.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.dest);
       src.start();
     }
   }
@@ -386,7 +412,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(vol * this.volume, t + Math.min(0.03, dur / 4));
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     osc.start(t);
     osc.stop(t + dur);
   }
@@ -409,7 +435,7 @@ export class SoundEffects {
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(f);
     f.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.dest);
     src.start(t, Math.random());
     src.stop(t + dur);
   }

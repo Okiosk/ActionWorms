@@ -23,19 +23,21 @@ export interface TerrainView {
 }
 
 // Mask channels: tex0 = dirt, rock, ice, crystal · tex1 = wood, mushroom, acid, water · tex2 = lava, sand, powder, obsidian
-const CHANNEL: Record<number, [number, number]> = {
+const SOLID_CHANNEL: Record<number, [number, number]> = {
   [CONFIG.MAT_DIRT]: [0, 0],
   [CONFIG.MAT_ROCK]: [0, 1],
   [CONFIG.MAT_ICE]: [0, 2],
   [CONFIG.MAT_CRYSTAL]: [0, 3],
   [CONFIG.MAT_WOOD]: [1, 0],
   [CONFIG.MAT_BOUNCE]: [1, 1],
-  [CONFIG.MAT_ACID]: [1, 2],
-  [CONFIG.MAT_WATER]: [1, 3],
-  [CONFIG.MAT_LAVA]: [2, 0],
   [CONFIG.MAT_SAND]: [2, 1],
   [CONFIG.MAT_POWDER]: [2, 2],
   [CONFIG.MAT_OBSIDIAN]: [2, 3]
+};
+const LIQUID_CHANNEL: Record<number, [number, number]> = {
+  [CONFIG.MAT_ACID]: [1, 2],
+  [CONFIG.MAT_WATER]: [1, 3],
+  [CONFIG.MAT_LAVA]: [2, 0]
 };
 
 const VERTEX = `#version 300 es
@@ -152,7 +154,7 @@ void main() {
     vec3 c = uDirt * (0.74 + 0.30 * N.r + 0.16 * N.b + 0.10 * F.a);
     c *= 1.0 - 0.18 * smoothstep(0.78, 0.86, F.g);                 // pebbles
     if (uHasCanopy > 0.5) {
-      float canopy = texture(uCanopy, vec2(uv.x, 0.5)).r * 512.0;
+      float canopy = texture(uCanopy, vec2(uv.x, 0.5)).r * uWorld.y;
       float leaf = 1.0 - smoothstep(canopy - 1.5, canopy + 1.5, world.y);
       c = mix(c, uLeaves * (0.6 + 0.45 * N.b + 0.25 * F.a), leaf);
     }
@@ -231,11 +233,12 @@ export class TerrainGL {
   public readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private program: WebGLProgram;
-  private masks: WebGLTexture[] = [];
-  private maskData: Uint8Array[] = [];
-  private bgTex: WebGLTexture;
-  private stainTex: WebGLTexture;
-  private canopyTex: WebGLTexture;
+  private masks: (WebGLTexture | null)[] = [null, null, null];
+  private maskData: (Uint8Array | null)[] = [null, null, null];
+  private readonly activeMasks: number[];
+  private bgTex: WebGLTexture | null = null;
+  private stainTex: WebGLTexture | null = null;
+  private canopyTex: WebGLTexture | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private terrainVersion = -1;
   private terrain: Terrain | null = null;
@@ -270,6 +273,7 @@ export class TerrainGL {
     this.canvas = canvas;
     this.gl = gl;
     this.pass = pass;
+    this.activeMasks = pass === 'solid' ? [0, 1, 2] : [1, 2];
     canvas.className = 'terrain-layer';
     this.program = this.buildProgram();
     canvas.addEventListener('webglcontextlost', (e) => {
@@ -290,28 +294,36 @@ export class TerrainGL {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
 
-    this.masks = [0, 1, 2].map(() => this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE));
-    this.bgTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
-    this.stainTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
-    this.canopyTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
+    for (const idx of this.activeMasks) this.masks[idx] = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
+    if (pass === 'solid') {
+      this.bgTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
+      this.stainTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
+      this.canopyTex = this.makeTexture(gl.LINEAR, gl.CLAMP_TO_EDGE);
+    }
     const noiseTex = this.makeTexture(gl.LINEAR, gl.REPEAT);
     gl.bindTexture(gl.TEXTURE_2D, noiseTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, makeNoiseTexture(256));
 
     gl.useProgram(this.program);
-    const units: [string, WebGLTexture][] = [
+    const units: [string, WebGLTexture | null][] = [
       ['uMask0', this.masks[0]], ['uMask1', this.masks[1]], ['uMask2', this.masks[2]],
       ['uBg', this.bgTex], ['uNoise', noiseTex], ['uStain', this.stainTex], ['uCanopy', this.canopyTex]
     ];
     units.forEach(([name, tex], i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.bindTexture(gl.TEXTURE_2D, tex ?? noiseTex);
       gl.uniform1i(this.uniforms[name], i);
     });
   }
 
   public get ok(): boolean {
     return !this.lost && !this.gl.isContextLost();
+  }
+
+  public dispose() {
+    this.lost = true;
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.canvas.remove();
   }
 
   private buildProgram(): WebGLProgram {
@@ -350,22 +362,22 @@ export class TerrainGL {
     const H = t.height;
 
     if (this.terrain !== t || this.terrainVersion !== t.version) {
-      // New map: upload everything
+      // New map: upload everything needed by this pass
       this.terrain = t;
       this.terrainVersion = t.version;
       this.changeSeq = t.changes.seq;
       this.stainSeq = t.stains.seq;
-      this.maskData = [0, 1, 2].map(() => new Uint8Array(W * H * 4));
+      this.maskData = [0, 1, 2].map(i => (this.masks[i] ? new Uint8Array(W * H * 4) : null));
       this.uploadMasks(t, { x0: 0, y0: 0, x1: W - 1, y1: H - 1 });
       if (this.pass === 'solid') {
         gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, t.bgCanvas);
         gl.bindTexture(gl.TEXTURE_2D, this.stainTex);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, t.stainCanvas);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.stainImage.data);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         const canopy = new Uint8Array(W);
-        if (t.canopyLine) for (let x = 0; x < W; x++) canopy[x] = Math.max(0, Math.min(255, Math.round(t.canopyLine[x] / 2)));
+        if (t.canopyLine) for (let x = 0; x < W; x++) canopy[x] = Math.max(0, Math.min(255, Math.round((t.canopyLine[x] / H) * 255)));
         gl.bindTexture(gl.TEXTURE_2D, this.canopyTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, 1, 0, gl.RED, gl.UNSIGNED_BYTE, canopy);
@@ -387,16 +399,20 @@ export class TerrainGL {
       this.stainSeq = t.stains.seq;
       const rects = stained === 'all' ? [{ x0: 0, y0: 0, x1: W - 1, y1: H - 1 }] : stained;
       if (rects.length > 0) {
-        const sctx = t.stainCanvas.getContext('2d')!;
         gl.bindTexture(gl.TEXTURE_2D, this.stainTex);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W);
         for (const r of rects) {
           const x0 = Math.max(0, r.x0), y0 = Math.max(0, r.y0);
           const x1 = Math.min(W - 1, r.x1), y1 = Math.min(H - 1, r.y1);
           if (x1 < x0 || y1 < y0) continue;
-          const img = sctx.getImageData(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+          gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0);
+          gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RGBA, gl.UNSIGNED_BYTE, t.stainImage.data);
         }
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       }
     }
@@ -413,11 +429,13 @@ export class TerrainGL {
     gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0);
     gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0);
     const full = x0 === 0 && y0 === 0 && x1 === W - 1 && y1 === t.height - 1;
-    this.masks.forEach((tex, i) => {
+    for (const i of this.activeMasks) {
+      const tex = this.masks[i]!;
+      const buf = this.maskData[i]!;
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      if (full) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, t.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.maskData[i]);
-      else gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RGBA, gl.UNSIGNED_BYTE, this.maskData[i]);
-    });
+      if (full) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, t.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    }
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
     gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
     gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
@@ -425,17 +443,33 @@ export class TerrainGL {
 
   private fillMasks(t: Terrain, x0: number, y0: number, x1: number, y1: number) {
     const W = t.width;
-    const [a, b, c] = this.maskData;
-    const data = [a, b, c];
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const i = y * W + x;
-        const p = i * 4;
-        a[p] = a[p + 1] = a[p + 2] = a[p + 3] = 0;
-        b[p] = b[p + 1] = b[p + 2] = b[p + 3] = 0;
-        c[p] = c[p + 1] = c[p + 2] = c[p + 3] = 0;
-        const ch = CHANNEL[t.materials[i]];
-        if (ch) data[ch[0]][p + ch[1]] = 255;
+    const mats = t.materials;
+    if (this.pass === 'solid') {
+      const a = this.maskData[0]!, b = this.maskData[1]!, c = this.maskData[2]!;
+      const data = [a, b, c];
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * W + x;
+          const p = i * 4;
+          a[p] = a[p + 1] = a[p + 2] = a[p + 3] = 0;
+          b[p] = b[p + 1] = 0;
+          c[p + 1] = c[p + 2] = c[p + 3] = 0;
+          const ch = SOLID_CHANNEL[mats[i]];
+          if (ch) data[ch[0]][p + ch[1]] = 255;
+        }
+      }
+    } else {
+      const b = this.maskData[1]!, c = this.maskData[2]!;
+      const data = [null, b, c];
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * W + x;
+          const p = i * 4;
+          b[p + 2] = b[p + 3] = 0;
+          c[p] = 0;
+          const ch = LIQUID_CHANNEL[mats[i]];
+          if (ch) data[ch[0]]![p + ch[1]] = 255;
+        }
       }
     }
   }

@@ -17,14 +17,19 @@ const COLORS = ['#5fbf2e', '#8fdc3c', '#b4e85a'];
 
 export class GasCloud {
   public readonly ownerId: string;
-  public age = 0;
+  public readonly x: number;
+  public readonly y: number;
+  public age: number;
   /** Cell centres in spreading order (flat [x, y, …]) */
   private cells: number[] = [];
   private index = new Map<number, number>();
   private gw = 0;
 
-  constructor(x: number, y: number, terrain: Terrain, ownerId: string) {
+  constructor(x: number, y: number, terrain: Terrain, ownerId: string, initialAge = 0) {
     this.ownerId = ownerId;
+    this.x = x;
+    this.y = y;
+    this.age = initialAge;
     const gw = Math.ceil(terrain.width / CELL);
     const free = (gx: number, gy: number) => {
       const cx = gx * CELL + CELL / 2;

@@ -164,12 +164,6 @@ export class FluidSim {
     this.next.fill(0);
   }
 
-  public get activeChunks(): number {
-    let n = 0;
-    for (let i = 0; i < this.awake.length; i++) n += this.awake[i];
-    return n;
-  }
-
   /** Fingerprint of the grid + awake chunks (compared between host and clients) */
   public hash(): number {
     const m = this.m;
@@ -369,10 +363,13 @@ export class FluidSim {
     return false;
   }
 
-  /** Acid slowly dissolves soft materials (and itself, half of the time). Returns true if the acid is gone. */
+  /** Acid slowly dissolves soft materials around it (and itself, one time in four). Returns true if the acid is gone. */
   private acidEats(x: number, y: number, i: number, h: number): boolean {
     const { m, W, H } = this;
-    for (let n = 0; n < 4; n++) {
+    // Rotate starting direction per (cell, tick) so acid erodes sides as well as floors
+    const n0 = (h >>> 1) & 3;
+    for (let k = 0; k < 4; k++) {
+      const n = (n0 + k) & 3;
       const nx = n === 1 ? x - 1 : n === 2 ? x + 1 : x;
       const ny = n === 0 ? y + 1 : n === 3 ? y - 1 : y;
       if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
@@ -383,7 +380,7 @@ export class FluidSim {
       m[j] = AIR;
       this.changed(j, nx, ny);
       this.fx(Reaction.Acid, nx, ny);
-      if ((h & 0x30000) === 0) { // the acid is used up one time in four
+      if (((h >>> 24) & 3) === 0) { // the acid is used up one time in four
         m[i] = AIR;
         this.changed(i, x, y);
         return true;

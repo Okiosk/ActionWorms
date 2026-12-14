@@ -47,9 +47,13 @@ export class Terrain {
 
   /** Scenery behind the terrain, painted at 2× resolution so it stays sharp when zoomed */
   public bgCanvas: HTMLCanvasElement;
-  /** Blood decals (transparent), used by the smooth GPU renderer */
+  /** Blood decals (transparent), used by the 2D renderer */
   public stainCanvas: HTMLCanvasElement;
   private stainCtx: CanvasRenderingContext2D;
+  /** CPU-side backing buffer for blood decals (avoids repeated getImageData in Terrain & TerrainGL) */
+  public stainImage: ImageData;
+  private splatCanvas: HTMLCanvasElement;
+  private splatCtx: CanvasRenderingContext2D;
   private groundCanvas: HTMLCanvasElement;
   private groundCtx: CanvasRenderingContext2D;
   private rockCanvas: HTMLCanvasElement;
@@ -92,7 +96,11 @@ export class Terrain {
     this.bgCanvas.width = width * 2;
     this.bgCanvas.height = height * 2;
     this.stainCanvas = layer();
-    this.stainCtx = this.stainCanvas.getContext('2d', { willReadFrequently: true })!;
+    this.stainCtx = this.stainCanvas.getContext('2d')!;
+    this.stainImage = new ImageData(width, height);
+    this.splatCanvas = document.createElement('canvas');
+    this.splatCanvas.width = this.splatCanvas.height = 48;
+    this.splatCtx = this.splatCanvas.getContext('2d', { willReadFrequently: true })!;
     this.groundCanvas = layer();
     this.rockCanvas = layer();
     this.liquidCanvas = layer();
@@ -388,41 +396,68 @@ export class Terrain {
     const speed = Math.hypot(vx, vy);
     const r = Math.min(4.5, size * (0.9 + speed * 0.3));
     const stretch = 1 + Math.min(1.4, speed * 0.25);
-    const ctx = this.stainCtx;
+    const m = Math.min(22, Math.ceil(r * 1.3 * stretch) + 1);
+    const sw = m * 2 + 1;
+    const sctx = this.splatCtx;
+    sctx.clearRect(0, 0, sw, sw);
+
     const color = BLOOD_STAIN[(Math.random() * BLOOD_STAIN.length) | 0];
     const sprite = fxSprite(SPLATS[(Math.random() * SPLATS.length) | 0], color, true);
-    ctx.globalAlpha = 0.8 + Math.random() * 0.2;
+    const fx = x - Math.floor(x);
+    const fy = y - Math.floor(y);
+    sctx.globalAlpha = 0.8 + Math.random() * 0.2;
     if (sprite) {
       const d = r * 2.6;
-      ctx.translate(x, y);
-      ctx.rotate(speed > 0.3 ? Math.atan2(vy, vx) : Math.random() * Math.PI * 2);
-      ctx.drawImage(sprite, -d * stretch * 0.5, -d * 0.5, d * stretch, d);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.translate(m + fx, m + fy);
+      sctx.rotate(speed > 0.3 ? Math.atan2(vy, vx) : Math.random() * Math.PI * 2);
+      sctx.drawImage(sprite, -d * stretch * 0.5, -d * 0.5, d * stretch, d);
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
     } else {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+      sctx.fillStyle = color;
+      sctx.beginPath();
+      sctx.arc(m + fx, m + fy, r, 0, Math.PI * 2);
+      sctx.fill();
     }
-    ctx.globalAlpha = 1;
+    sctx.globalAlpha = 1;
 
-    // Keep the decal on solid pixels only (no blood floating in the air or in water)
-    const m = Math.ceil(r * 1.3 * stretch) + 1;
-    const x0 = Math.max(0, Math.floor(x) - m), y0 = Math.max(0, Math.floor(y) - m);
-    const x1 = Math.min(this.width - 1, Math.floor(x) + m), y1 = Math.min(this.height - 1, Math.floor(y) + m);
-    const w = x1 - x0 + 1;
-    const img = ctx.getImageData(x0, y0, w, y1 - y0 + 1);
-    const data = img.data;
+    // Composite onto CPU-backed stainImage, restricted to solid pixels only
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const x0 = Math.max(0, ix - m), y0 = Math.max(0, iy - m);
+    const x1 = Math.min(this.width - 1, ix + m), y1 = Math.min(this.height - 1, iy + m);
+    const splat = sctx.getImageData(0, 0, sw, sw).data;
+    const dst = this.stainImage.data;
+    const W = this.width;
+    let painted = false;
     for (let py = y0; py <= y1; py++) {
+      const sy = py - (iy - m);
       for (let px = x0; px <= x1; px++) {
-        const a = ((py - y0) * w + (px - x0)) * 4 + 3;
-        if (data[a] === 0) continue;
-        if (FREE(this.materials[py * this.width + px])) data[a] = 0;
+        if (FREE(this.materials[py * W + px])) continue;
+        const sp = (sy * sw + (px - (ix - m))) * 4;
+        const sa = splat[sp + 3];
+        if (sa === 0) continue;
+        const dp = (py * W + px) * 4;
+        const da = dst[dp + 3];
+        if (da === 0 || sa === 255) {
+          dst[dp] = splat[sp];
+          dst[dp + 1] = splat[sp + 1];
+          dst[dp + 2] = splat[sp + 2];
+          dst[dp + 3] = sa;
+        } else {
+          const sf = sa / 255;
+          const df = (da / 255) * (1 - sf);
+          const outA = sf + df;
+          dst[dp] = (splat[sp] * sf + dst[dp] * df) / outA;
+          dst[dp + 1] = (splat[sp + 1] * sf + dst[dp + 1] * df) / outA;
+          dst[dp + 2] = (splat[sp + 2] * sf + dst[dp + 2] * df) / outA;
+          dst[dp + 3] = Math.min(255, Math.round(outA * 255));
+        }
+        painted = true;
       }
     }
-    ctx.putImageData(img, x0, y0);
+    if (!painted) return;
+    this.stainCtx.putImageData(this.stainImage, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     this.stains.push({ x0, y0, x1, y1 });
-    const cw = Math.ceil(this.width / CHUNK);
+    const cw = Math.ceil(W / CHUNK);
     for (let cy = y0 >> 5; cy <= y1 >> 5; cy++) {
       for (let cx = x0 >> 5; cx <= x1 >> 5; cx++) this.stainChunks[cy * cw + cx] = 1;
     }
@@ -530,6 +565,7 @@ export class Terrain {
     this.stains.clear();
     this.paintSeq = this.stainSeq = this.changes.seq;
     this.paintStale = false;
+    this.stainImage.data.fill(0);
     this.stainCtx.clearRect(0, 0, this.width, this.height);
     this.stainChunks.fill(0);
   }
@@ -547,7 +583,7 @@ export class Terrain {
         if (m === AIR) continue;
         const p = (y * W + x) * 4;
         if (m === ROCK) this.paintRock(rock.data, p, x, y, rand);
-        else this.paintPixel(m, x, y, rand, ground.data, liquid.data, p);
+        else this.paintPixel(m, x, y, pixelRand(x, y), ground.data, liquid.data, p);
       }
     }
     this.groundCtx.putImageData(ground, 0, 0);
@@ -574,7 +610,7 @@ export class Terrain {
         const mat = this.materials[y * W + x];
         if (mat === ROCK) continue;
         ground.data[p + 3] = liquid.data[p + 3] = 0;
-        if (mat !== AIR) this.paintPixel(mat, x, y, Math.random, ground.data, liquid.data, p);
+        if (mat !== AIR) this.paintPixel(mat, x, y, pixelRand(x, y), ground.data, liquid.data, p);
       }
     }
     this.groundCtx.putImageData(ground, x0, y0);
@@ -584,10 +620,11 @@ export class Terrain {
   /** Blood disappears with the pixels it was on (cells of the rect that are not solid any more). */
   private clearStainsIn(x0: number, y0: number, x1: number, y1: number) {
     const W = this.width;
+    const H = this.height;
     x0 = Math.max(0, x0);
     y0 = Math.max(0, y0);
     x1 = Math.min(W - 1, x1);
-    y1 = Math.min(this.height - 1, y1);
+    y1 = Math.min(H - 1, y1);
     if (x1 < x0 || y1 < y0) return;
     const cw = Math.ceil(W / CHUNK);
     let any = false;
@@ -595,22 +632,39 @@ export class Terrain {
       for (let cx = x0 >> 5; cx <= x1 >> 5; cx++) if (this.stainChunks[cy * cw + cx]) { any = true; break; }
     }
     if (!any) return;
-    const w = x1 - x0 + 1;
-    const img = this.stainCtx.getImageData(x0, y0, w, y1 - y0 + 1);
-    const d = img.data;
+    const d = this.stainImage.data;
     let cleared = false;
     for (let y = y0; y <= y1; y++) {
+      const row = y * W;
       for (let x = x0; x <= x1; x++) {
-        const a = ((y - y0) * w + (x - x0)) * 4 + 3;
-        if (d[a] !== 0 && FREE(this.materials[y * W + x])) {
+        const i = row + x;
+        const a = i * 4 + 3;
+        if (d[a] !== 0 && FREE(this.materials[i])) {
           d[a] = 0;
           cleared = true;
         }
       }
     }
     if (!cleared) return;
-    this.stainCtx.putImageData(img, x0, y0);
+    this.stainCtx.putImageData(this.stainImage, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     this.stains.push({ x0, y0, x1, y1 });
+    // Clear stainChunks flag for chunks that no longer hold any blood
+    for (let cy = y0 >> 5; cy <= y1 >> 5; cy++) {
+      for (let cx = x0 >> 5; cx <= x1 >> 5; cx++) {
+        const ci = cy * cw + cx;
+        if (!this.stainChunks[ci]) continue;
+        const py0 = cy << 5, py1 = Math.min(H - 1, py0 + CHUNK - 1);
+        const px0 = cx << 5, px1 = Math.min(W - 1, px0 + CHUNK - 1);
+        let hasBlood = false;
+        for (let py = py0; py <= py1 && !hasBlood; py++) {
+          const row = py * W;
+          for (let px = px0; px <= px1; px++) {
+            if (d[(row + px) * 4 + 3] !== 0) { hasBlood = true; break; }
+          }
+        }
+        if (!hasBlood) this.stainChunks[ci] = 0;
+      }
+    }
   }
 
   /**
@@ -984,17 +1038,17 @@ export class ChangeLog {
     }
     return out;
   }
+}
 
-  /** Union of the rectangles added since `from`; 'all' if they were dropped; null if none. */
-  public since(from: number): Rect | 'all' | null {
-    if (from < this.base) return 'all';
-    let u: Rect | null = null;
-    for (let i = from - this.base; i < this.rects.length; i++) {
-      const r = this.rects[i];
-      u = u ? { x0: Math.min(u.x0, r.x0), y0: Math.min(u.y0, r.y0), x1: Math.max(u.x1, r.x1), y1: Math.max(u.y1, r.y1) } : { ...r };
-    }
-    return u;
-  }
+/** Deterministic spatial PRNG per pixel so 2D rect repaints never shimmer. */
+function pixelRand(x: number, y: number): () => number {
+  let s = (Math.imul(x, 374761393) ^ Math.imul(y, 668265263)) >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function shade(c: RGB, v: number): RGB {

@@ -27,6 +27,8 @@ export interface ProjectileWorld {
   hurt(w: Worm, dmg: number, ownerId: string): void;
   /** The hot potato changed hands */
   pass(p: Projectile, to: Worm): void;
+  /** True when two player ids are enemies (respects Teams mode; false when a === b) */
+  isEnemyId(ownerId: string, targetId: string): boolean;
 }
 
 /** Something a homing spell can chase */
@@ -149,9 +151,9 @@ export class Projectile {
 
     // Frogs: hop towards the nearest enemy whenever they touch the ground
     if (this.weapon.hopper) {
-      // Jumps on any other wizard that comes close
+      // Jumps on any enemy wizard that comes close
       for (const w of worms) {
-        if (w.isAlive() && w.id !== this.ownerId && Math.hypot(w.x - this.x, w.y - 2 - this.y) < 9) {
+        if (w.isAlive() && world.isEnemyId(this.ownerId, w.id) && Math.hypot(w.x - this.x, w.y - 2 - this.y) < 9) {
           this.detonate(world, w);
           return;
         }
@@ -203,7 +205,7 @@ export class Projectile {
 
     if (this.weapon.vortex) {
       for (const w of worms) {
-        if (!w.isAlive() || w.id === this.ownerId) continue;
+        if (!w.isAlive() || !world.isEnemyId(this.ownerId, w.id)) continue;
         const dx = this.x - w.x;
         const dy = this.y - w.y;
         const dist = Math.hypot(dx, dy);
@@ -228,7 +230,7 @@ export class Projectile {
 
       // Enemy mirror shields send the spell back
       for (const w of worms) {
-        if (w.shieldTimer <= 0 || !w.isAlive() || w.id === this.ownerId) continue;
+        if (w.shieldTimer <= 0 || !w.isAlive() || !world.isEnemyId(this.ownerId, w.id)) continue;
         const dx = nx - w.x;
         const dy = ny - w.y;
         const d = Math.hypot(dx, dy);
@@ -361,7 +363,7 @@ export class Projectile {
     let best: Target | null = null;
     let bestDist = range;
     for (const w of world.worms) {
-      if (w.id === this.ownerId || !w.isAlive()) continue;
+      if (!w.isAlive() || !world.isEnemyId(this.ownerId, w.id)) continue;
       const d = Math.hypot(w.x - this.x, w.y - this.y);
       if (d < bestDist) {
         bestDist = d;
@@ -369,7 +371,7 @@ export class Projectile {
       }
     }
     for (const p of world.projectiles) {
-      if (!p.alive || !p.weapon.decoy || p.ownerId === this.ownerId) continue;
+      if (!p.alive || !p.weapon.decoy || !world.isEnemyId(this.ownerId, p.ownerId)) continue;
       const d = Math.hypot(p.x - this.x, p.y - this.y) * 0.8; // decoys look juicier
       if (d < bestDist) {
         bestDist = d;
@@ -381,7 +383,8 @@ export class Projectile {
 
   // ── Hot potato ──────────────────────────────────────────────────────────
 
-  private catch(w: Worm, world: ProjectileWorld) {
+  private catch(w: Worm, world: ProjectileWorld, passedBy?: Worm) {
+    if (passedBy) this.ownerId = passedBy.id;
     this.attachedTo = w.id;
     this.vx = this.vy = 0;
     this.resting = false;
@@ -410,7 +413,7 @@ export class Projectile {
     for (const w of world.worms) {
       if (w === carrier || !w.isAlive()) continue;
       if (Math.hypot(w.x - carrier.x, w.y - carrier.y) < 13) {
-        this.catch(w, world);
+        this.catch(w, world, carrier);
         return;
       }
     }
@@ -443,6 +446,8 @@ export class Projectile {
 
     for (const w of world.worms) {
       if (!w.isAlive()) continue;
+      if (w.id === this.ownerId && this.age < 35) continue;
+      if (w.id !== this.ownerId && !world.isEnemyId(this.ownerId, w.id)) continue;
       const dx = w.x - this.x;
       const dy = w.y - this.y;
       if (Math.abs(dx) > 16 || dy > 8 || dy < -46) continue;
@@ -460,7 +465,7 @@ export class Projectile {
   private updateDecoy(world: ProjectileWorld) {
     const t = world.terrain;
     for (const w of world.worms) {
-      if (w.isAlive() && w.id !== this.ownerId && Math.hypot(w.x - this.x, w.y - this.y) < 13) {
+      if (w.isAlive() && world.isEnemyId(this.ownerId, w.id) && Math.hypot(w.x - this.x, w.y - this.y) < 13) {
         this.detonate(world, w);
         return;
       }
@@ -490,7 +495,7 @@ export class Projectile {
     }
     if (!grounded || this.vy < 0) {
       this.vy = Math.min(5, this.vy + CONFIG.GRAVITY * WORLD_ENV.gravityAt(this.x, this.y));
-      const steps = Math.ceil(Math.abs(this.vy) + Math.abs(this.vx));
+      const steps = Math.max(1, Math.ceil(Math.abs(this.vy) + Math.abs(this.vx)));
       for (let i = 0; i < steps; i++) {
         const sx = this.x + this.vx / steps;
         const sy = this.y + this.vy / steps;
@@ -498,9 +503,12 @@ export class Projectile {
           this.vy = 0;
           break;
         }
-        if (t.isSolid(sx, sy - 5) && this.vy < 0) this.vy = 0;
         if (!t.isSolid(sx + Math.sign(this.vx) * 4, sy)) this.x = sx;
-        this.y = sy;
+        if (t.isSolid(this.x, sy - 5) && this.vy < 0) {
+          this.vy = 0;
+        } else {
+          this.y = sy;
+        }
       }
     }
     // Snap out of the ground

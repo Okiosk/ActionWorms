@@ -9,6 +9,10 @@ function esc(str: string): string {
   return str.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
+function safeColor(color: string): string {
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#ffffff';
+}
+
 /** In-game overlay: objective, kill feed, scoreboard and the local wizard's status. */
 export class HUD {
   private root: HTMLElement;
@@ -105,7 +109,10 @@ export class HUD {
     syncMute();
     muteBtn.addEventListener('click', () => { sound.toggleMuted(); syncMute(); });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyM' && !(e.target instanceof HTMLInputElement)) { sound.toggleMuted(); syncMute(); }
+      const inForm = e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement;
+      if (e.code === 'KeyM' && !inForm) { sound.toggleMuted(); syncMute(); }
     });
     q('#hud-menu').addEventListener('click', () => this.onMenu?.());
     q('#hud-fs').addEventListener('click', () => {
@@ -122,6 +129,16 @@ export class HUD {
 
   public clearKills() {
     this.killfeed.innerHTML = '';
+    this.streak = [];
+    this.lastHp = -1;
+    this.lastMoney = -1;
+    this.lastObjective = '';
+    this.lastScoreHtml = '';
+    this.lastMutKey = '';
+    for (const s of this.slots) s.lastCooldown = 0;
+    this.vignette.classList.remove('low');
+    this.hitFlash.classList.remove('on');
+    this.announce.className = 'hud-announce';
   }
 
   /** Restarts a CSS animation class on an element */
@@ -206,10 +223,11 @@ export class HUD {
     // Scoreboard
     const koth = mods.gameMode === 'koth';
     const html = game.getStandings().map(w => {
+      const col = safeColor(w.color);
       const team = mods.gameMode === 'teams' ? CONFIG.TEAM_COLORS[game.teamOf(w.id)] : null;
       const val = koth ? `${Math.floor(w.score / 60)} s` : `${w.frags}`;
       return `<div class="sb-row ${w === local ? 'me' : ''} ${w.isAlive() ? '' : 'dead'}">
-        <span class="dot" style="background:${w.color};color:${team ?? w.color}"></span>
+        <span class="dot" style="background:${col};color:${team ?? col}"></span>
         <span class="name">${esc(w.name)}</span>
         <span class="val">${val}</span>
       </div>`;
